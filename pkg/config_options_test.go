@@ -17,6 +17,7 @@ func TestConfigOptionPathsCoverSchema(t *testing.T) {
 		"[openscadgen].no_part_id_letter":                        {},
 		"[openscadgen].run_type":                                 {},
 		"[openscadgen].export_name_format":                       {},
+		"[openscadgen].export_name_slash_replacement":            {},
 		"[openscadgen].global_params":                            {},
 		"[openscadgen].param_sets":                               {},
 		"[openscadgen].custom_openscad_output_format":            {},

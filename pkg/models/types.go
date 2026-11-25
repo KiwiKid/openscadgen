@@ -59,6 +59,11 @@ type DesignConfig struct {
 	ConfiguredInstanceConfig []ConfiguredInstanceConfig `toml:"instances"`
 	DontUseManifold          bool                       `toml:"dont_use_manifold"`
 	Tests                    []GeometryTest             `toml:"tests"`
+	// ExportNameSlashReplacement replaces "/" and "\" inside substituted values
+	// so a value such as "1/4" stays one filename instead of creating folders.
+	// Empty means the default "-". Set it to "/" to keep the old behaviour.
+	// ASCII only: OpenSCAD 2021 rewrites Unicode slash lookalikes in export paths.
+	ExportNameSlashReplacement string `toml:"export_name_slash_replacement" validate:"omitempty,max=8,ascii"`
 }
 
 type GeometryTest struct {
@@ -453,18 +458,26 @@ func GetFileName(path string) string {
 	return fileName
 }
 
-func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParams map[string]interface{}, ignoredParams []string, formatToUse string, version string, fileName string, quality string, instanceName string, partIdLetter string) string {
+func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParams map[string]interface{}, ignoredParams []string, formatToUse string, version string, fileName string, quality string, instanceName string, partIdLetter string, slashReplacement string) string {
+	// Substitute parameter values through a filename-safe form. Slashes are
+	// replaced here, before the value reaches the path, so "1/4" becomes one
+	// filename instead of a folder plus file. Literal slashes in the template
+	// still act as subdirectories.
+	valueReplacement := exportNameSlashReplacementOrDefault(slashReplacement)
+
 	// First replace instance parameters and global parameters from instance params
 	for key, value := range instanceParams {
-		formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", fmt.Sprintf("%v", value))
-		formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", fmt.Sprintf("%v", value))
+		safeValue := sanitizeExportNameValue(fmt.Sprintf("%v", value), valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", safeValue)
+		formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", safeValue)
 	}
 
 	// Then replace any remaining global parameters that weren't in instance params
 	for key, value := range globalParams {
 		if _, exists := instanceParams[key]; !exists {
-			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", fmt.Sprintf("%v", value))
-			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", fmt.Sprintf("%v", value))
+			safeValue := sanitizeExportNameValue(fmt.Sprintf("%v", value), valueReplacement)
+			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", safeValue)
+			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", safeValue)
 		} else {
 			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", "")
 			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", "")
@@ -478,15 +491,17 @@ func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParam
 	formatToUse = strings.ReplaceAll(formatToUse, "${part_id_letter}", partIdLetter)
 
 	if quality != "" {
-		formatToUse = strings.ReplaceAll(formatToUse, "{quality}", quality)
-		formatToUse = strings.ReplaceAll(formatToUse, "${quality}", quality)
+		safeQuality := sanitizeExportNameValue(quality, valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{quality}", safeQuality)
+		formatToUse = strings.ReplaceAll(formatToUse, "${quality}", safeQuality)
 	}
 
 	if instanceName != "" {
-		formatToUse = strings.ReplaceAll(formatToUse, "{name}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "${name}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "{instanceName}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "${instanceName}", instanceName)
+		safeInstanceName := sanitizeExportNameValue(instanceName, valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{name}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "${name}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "{instanceName}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "${instanceName}", safeInstanceName)
 	}
 
 	for _, ignoredParam := range ignoredParams {
@@ -504,6 +519,27 @@ func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParam
 	}
 
 	return formatToUse
+}
+
+// DefaultExportNameSlashReplacement is used when the config does not set
+// export_name_slash_replacement. A hyphen keeps fraction-like values such as
+// "1/4" readable and safe on every filesystem.
+const DefaultExportNameSlashReplacement = "-"
+
+func exportNameSlashReplacementOrDefault(replacement string) string {
+	if replacement == "" {
+		return DefaultExportNameSlashReplacement
+	}
+	return replacement
+}
+
+// sanitizeExportNameValue makes one substituted value safe to embed in an
+// export path. Both slash kinds are replaced because "/" separates folders on
+// every platform and "\" does so on Windows.
+func sanitizeExportNameValue(value string, slashReplacement string) string {
+	value = strings.ReplaceAll(value, "/", slashReplacement)
+	value = strings.ReplaceAll(value, "\\", slashReplacement)
+	return value
 }
 
 // removeUnreplacedPlaceholders removes any remaining {param} or ${param} placeholders

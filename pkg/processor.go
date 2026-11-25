@@ -1675,7 +1675,7 @@ func imageOutputBasePath(config *models.Config, instance models.InstanceConfig, 
 		format := strings.ReplaceAll(camera.ExportNameFormat, "{instanceName}", "{name}")
 		// Apply filename sanitisation to the relative template only; applying it
 		// to the joined absolute path would strip the Windows drive colon.
-		relative := models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, filepath.ToSlash(format), config.Design.Version, instance.Params["designFileName"].(string), config.Quality, instance.Name, instance.PartIDLetter)
+		relative := models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, filepath.ToSlash(format), config.Design.Version, instance.Params["designFileName"].(string), config.Quality, instance.Name, instance.PartIDLetter, config.Design.ExportNameSlashReplacement)
 		return filepath.Join(imageRoot, filepath.FromSlash(relative))
 	}
 
@@ -3447,7 +3447,7 @@ func GenerateInstances(config *models.Config, configuredInstanceConfig models.Co
 			if config.Debug {
 				log.Printf("[DEBUG] MakeFileNameReplacements input: exportNameFormat=%s, instanceParams=%v", exportNameFormat, instance.Params)
 			}
-			exportNameFormat = models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, exportNameFormat, config.Design.Version, instance.Params["designFileName"].(string), config.Quality, configuredInstanceConfig.Name, instance.PartIDLetter)
+			exportNameFormat = models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, exportNameFormat, config.Design.Version, instance.Params["designFileName"].(string), config.Quality, configuredInstanceConfig.Name, instance.PartIDLetter, config.Design.ExportNameSlashReplacement)
 			outputPathReplace := filepath.Join(configFileDir, "export", versionSafe, filepath.FromSlash(exportNameFormat))
 			if config.Debug {
 				log.Printf("[DEBUG] MakeFileNameReplacements output: %s", outputPathReplace)

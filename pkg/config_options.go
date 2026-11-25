@@ -39,6 +39,7 @@ func presetImageDescription() string {
 
 var configOptions = []ConfigOption{
 	{Topic: "core", Path: "[openscadgen].export_name_format", Example: `export_name_format = "{designFileName}_{paramSet}"`, Description: "Template for naming generated export folders and files."},
+	{Topic: "core", Path: "[openscadgen].export_name_slash_replacement", Example: `export_name_slash_replacement = "-"`, Description: "Replacement for / and \\ inside substituted parameter or instance-name values. Defaults to -, so a value like 1/4 becomes 1-4 instead of a subfolder. Set it to / to keep the old folder-creating behaviour. Use ASCII characters: OpenSCAD 2021 rewrites Unicode slash lookalikes when writing export paths. Literal slashes in export_name_format still create subfolders."},
 	{Topic: "core", Path: "[openscadgen].global_params", Example: `global_params = { wall = 2.4 }`, Description: "Parameters applied to every generated instance unless overridden."},
 	{Topic: "core", Path: "[openscadgen].instances", Example: `[[openscadgen.instances]]\nname = "default"\nparams = { width = 100 }`, Description: "Instance definitions to generate one output per parameter combination."},
 	{Topic: "core", Path: "[openscadgen].name", Example: `name = "sample_part"`, Description: "Human-readable project name used in reports and generated output."},

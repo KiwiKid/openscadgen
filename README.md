@@ -643,6 +643,7 @@ OpenSCAD identifiers. Put every parameter that varies between instances in
 | `output_path` | Legacy accepted field. The current exporter writes beside the config/input under its versioned `export/` structure; this field does not select a different export root. |
 | `version` | Version directory label, for example `v1.0`; defaults to `v0.1`. |
 | `export_name_format` | Required filename/path template for STL exports. Supports `{designFileName}`, `{instanceName}`, and `{paramName}` for any applied parameter. It may include subdirectories. |
+| `export_name_slash_replacement` | Text used in place of `/` and `\` inside substituted parameter or instance-name values. Defaults to `-`, so a value such as `1/4` becomes `1-4` instead of a subfolder. Set it to `/` to restore folder creation. Use ASCII characters: OpenSCAD 2021 rewrites Unicode slash lookalikes when writing export paths. Literal slashes in `export_name_format` still create subdirectories. |
 | `global_params` | Parameter map merged into every instance. Later per-input, parameter-set, and instance values can override it. |
 | `param_sets` | Array of named reusable parameter maps, selected by `param_sets` on an input, instance, or targeted image. |
 | `instances` | Array of instance definitions. Each definition expands into one output for every parameter combination. If omitted, one empty `default` instance is generated. |

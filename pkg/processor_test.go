@@ -2798,6 +2798,84 @@ params = { iName = "small-stubby-holder", wedgeOut = 4, holderLength = 15, holeD
 	}
 }
 
+func TestGenerateInstancesKeepsSlashValuesInOneFilename(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	configContent := `[openscadgen]
+name = "fraction_bolt"
+version = "v0.1"
+export_name_format = "{designFileName}_{spec}"
+
+[[openscadgen.input_paths]]
+path = "./fraction_bolt.scad"
+
+[[openscadgen.instances]]
+name = "fraction"
+params = { spec = "1/4" }
+`
+	configPath := filepath.Join(tmpDir, "config.toml")
+	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
+		t.Fatalf("Failed to write config.toml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "fraction_bolt.scad"), []byte("cube(1);"), 0644); err != nil {
+		t.Fatalf("Failed to write scad file: %v", err)
+	}
+
+	config, _, err := LoadConfigFromFile(models.CmdFlags{ConfigFile: configPath})
+	if err != nil {
+		t.Fatalf("Failed to load config: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		replacement string
+		wantName    string
+	}{
+		{name: "default replacement", wantName: "fraction_bolt_1-4"},
+		{name: "custom replacement", replacement: "_", wantName: "fraction_bolt_1_4"},
+		{name: "explicit slash keeps folders", replacement: "/", wantName: "fraction_bolt_1/4"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config.Design.ExportNameSlashReplacement = tt.replacement
+			instances, _, err := GenerateInstances(config, config.Design.ConfiguredInstanceConfig[0], config.Design.InputPaths[0])
+			if err != nil {
+				t.Fatalf("GenerateInstances failed: %v", err)
+			}
+			if len(instances) != 1 {
+				t.Fatalf("Expected 1 generated instance, got %d", len(instances))
+			}
+			want := filepath.ToSlash(filepath.Join(tmpDir, "export", "v0.1", filepath.FromSlash(tt.wantName)+".stl"))
+			if got := instances[0].RunOutputPathV3; got != want {
+				t.Fatalf("RunOutputPathV3 = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsNonASCIIExportNameSlashReplacement(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	configContent := `[openscadgen]
+name = "fraction_bolt"
+version = "v0.1"
+export_name_format = "{designFileName}_{spec}"
+export_name_slash_replacement = "∕"
+
+[[openscadgen.input_paths]]
+path = "./fraction_bolt.scad"
+`
+	configPath := filepath.Join(tmpDir, "config.toml")
+	if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
+		t.Fatalf("Failed to write config.toml: %v", err)
+	}
+
+	if _, _, err := LoadConfigFromFile(models.CmdFlags{ConfigFile: configPath}); err == nil {
+		t.Fatal("expected LoadConfigFromFile to reject a non-ASCII slash replacement")
+	}
+}
+
 func TestGenerateInstancesResolvesExportNameFormatOverrides(t *testing.T) {
 	config := &models.Config{
 		ConfigFile: filepath.Join(t.TempDir(), "config.toml"),
