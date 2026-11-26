@@ -238,7 +238,7 @@ git commit -m "New and improved version"
 git tag "v[NEW_VERSION_HERE]-alpha"
 git push && git push --tags
 */
-const VERSION = "v2.9.1"
+const VERSION = "v2.10.0"
 
 type Version struct {
 	OpenSCADGen string
