@@ -875,7 +875,7 @@ func handleOpenSCADStatus(w http.ResponseWriter, r *http.Request) {
 		v = templates.OpenSCADNavView{
 			Available:           true,
 			Path:                info.Path,
-			Version:             info.Version,
+			Version:             pkg.OpenSCADVersionLabel(info.Version),
 			OutOfDate:           info.IsOutOfDate,
 			InstallSupported:    runtime.GOOS == "darwin",
 			InstallSupportLabel: "darwin",
@@ -884,6 +884,7 @@ func handleOpenSCADStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.DetailsOpen = r.URL.Query().Get("isExpanded") == "1"
+	v.MinimumVersion = pkg.OpenSCADMinimumVersionLabel()
 	if !v.Available {
 		v.InstallSupported = runtime.GOOS == "darwin"
 		v.InstallSupportLabel = "darwin"
@@ -981,7 +982,7 @@ func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 		v = templates.OpenSCADNavView{
 			Available:           true,
 			Path:                info.Path,
-			Version:             info.Version,
+			Version:             pkg.OpenSCADVersionLabel(info.Version),
 			OutOfDate:           info.IsOutOfDate,
 			InstallSupported:    runtime.GOOS == "darwin",
 			InstallSupportLabel: "darwin",
@@ -989,6 +990,7 @@ func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 			BOSL2ActionLabel:    actionLabel,
 		}
 	}
+	v.MinimumVersion = pkg.OpenSCADMinimumVersionLabel()
 	templates.ToolsPage(v, pkg.OpenSCADToolRegistry(), openSCADLibrariesWithAccess(openscadPath), pkg.BuildHomeURL(globalServerFolder), mcpToolsEnabled).Render(r.Context(), w)
 }
 

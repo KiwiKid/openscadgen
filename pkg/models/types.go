@@ -746,6 +746,12 @@ type ReportMeta struct {
 	BrowserRendering  bool
 	BrowserBundleJSON string
 	BrowserAssetsBase string
+
+	// OpenSCADVersion and OpenSCADOutOfDate let the report warn when the
+	// renderer used for this run is older than the supported release.
+	OpenSCADVersion        string
+	OpenSCADOutOfDate      bool
+	OpenSCADMinimumVersion string
 }
 
 // MCPProjectInfo is one project folder discovered under an MCP root.

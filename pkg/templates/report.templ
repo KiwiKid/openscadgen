@@ -2915,6 +2915,15 @@ html, body {
 								@msg
 							}
 						</div>
+						if reportMeta.OpenSCADOutOfDate {
+							<article class="message is-warning mb-4">
+								<div class="message-header"><p>OpenSCAD is out of date</p></div>
+								<div class="message-body">
+									<p class="mb-2">OpenSCAD { reportMeta.OpenSCADVersion } is older than the supported minimum ({ reportMeta.OpenSCADMinimumVersion } or newer). Rendering may fail or produce different results.</p>
+									<a href="https://openscad.org/downloads.html" target="_blank" rel="noopener">Download current OpenSCAD</a>
+								</div>
+							</article>
+						}
 						if len(config.Design.Description) > 0 {
 							<pre style="white-space: pre-line">{ config.Design.Description }</pre>
 						}

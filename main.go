@@ -114,6 +114,7 @@ func main() {
 
 	if !cmdFlags.Quiet {
 		pkg.LogInit()
+		pkg.LogOpenSCADVersionWarning()
 	}
 
 	if cmdFlags.ShowMan {

@@ -144,8 +144,10 @@ func openscadNavView() templates.OpenSCADNavView {
 		return templates.OpenSCADNavView{Error: err.Error()}
 	}
 	return templates.OpenSCADNavView{
-		Available: true,
-		Path:      info.Path,
-		Version:   info.Version,
+		Available:      true,
+		Path:           info.Path,
+		Version:        pkg.OpenSCADVersionLabel(info.Version),
+		MinimumVersion: pkg.OpenSCADMinimumVersionLabel(),
+		OutOfDate:      info.IsOutOfDate,
 	}
 }

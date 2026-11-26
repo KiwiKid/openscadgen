@@ -567,6 +567,7 @@ func TestHandlePUTRequestReturnsConfigValidationError(t *testing.T) {
 func TestHandleOpenSCADStatusWithoutBinary(t *testing.T) {
 	emptyBin := t.TempDir()
 	t.Setenv("PATH", emptyBin)
+	isolateOpenSCADHostInstall(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/openscad/status", nil)
 	rr := httptest.NewRecorder()
@@ -585,6 +586,18 @@ func TestHandleOpenSCADStatusWithoutBinary(t *testing.T) {
 	}
 	if got["path"] != "" || got["version"] != "" {
 		t.Fatalf("expected empty path/version, got %#v", got)
+	}
+}
+
+// isolateOpenSCADHostInstall keeps a side-by-side nightly installed on the test
+// host from satisfying code that expects OpenSCAD to be missing.
+func isolateOpenSCADHostInstall(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for _, key := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"} {
+		t.Setenv(key, t.TempDir())
 	}
 }
 

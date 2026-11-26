@@ -115,7 +115,29 @@ func GetOutputPaths(config *models.Config) models.OutputPaths {
 	return output
 }
 
+// OPENSCAD_VERSION_WARN_IF_OLDER_THAN is the oldest OpenSCAD release year
+// OpenSCADGen targets. Older renderers are reported at startup and in the UI
+// because they can fail to resolve libraries or write export paths correctly.
 const OPENSCAD_VERSION_WARN_IF_OLDER_THAN = 2024
+
+// OpenSCADMinimumVersionLabel returns the minimum OpenSCAD release year as a
+// short string for display in the UI.
+func OpenSCADMinimumVersionLabel() string {
+	return strconv.Itoa(OPENSCAD_VERSION_WARN_IF_OLDER_THAN)
+}
+
+// OpenSCADVersionLabel removes the "OpenSCAD version" prefix that
+// `openscad --version` prints, so the value can be used inside a sentence.
+func OpenSCADVersionLabel(version string) string {
+	trimmed := strings.TrimSpace(version)
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"openscad version ", "openscad "} {
+		if strings.HasPrefix(lower, prefix) {
+			return strings.TrimSpace(trimmed[len(prefix):])
+		}
+	}
+	return trimmed
+}
 
 var config models.Config
 
@@ -1940,6 +1962,19 @@ Welcome to openscadgen!
 This software is under active development - feedback welcome at https://github.com/kiwikid/openscadgen/issues
 
 ` + colorReset)
+}
+
+// LogOpenSCADVersionWarning warns when the selected OpenSCAD is older than the
+// version OpenSCADGen targets. A missing OpenSCAD is left for the caller (and
+// the UI) to report, because server mode can still start without it.
+func LogOpenSCADVersionWarning() {
+	version, err := ProbeOpenSCAD()
+	if err != nil || !version.IsOutOfDate {
+		return
+	}
+	LogWarnf("OpenSCAD %s is older than the minimum supported release (%s or newer).",
+		OpenSCADVersionLabel(version.Version), OpenSCADMinimumVersionLabel())
+	LogWarnf("Rendering may fail or produce different results. Update OpenSCAD: https://openscad.org/downloads.html")
 }
 
 // LoadConfigFromFile reads the configuration file and populates the Config struct.
@@ -3820,33 +3855,50 @@ func probeOpenSCADInclude(openscadPath, includePath string) error {
 	return nil
 }
 
-// findOpenSCAD finds the OpenSCAD executable and returns its version info
+// findOpenSCAD finds the preferred OpenSCAD executable and returns its version
+// info. Nightly installs are preferred over stable ones; see
+// openSCADExecutableCandidates.
 func findOpenSCAD() (OpenSCADVersion, error) {
-	// Try to run openscad --version directly
-	cmdVer := exec.Command("openscad", "--version")
-	outputVer, err := cmdVer.CombinedOutput()
-	if err != nil {
-		return OpenSCADVersion{}, openSCADNotFoundError(err)
+	var lastErr error
+	for _, path := range openSCADExecutableCandidates() {
+		info, err := probeOpenSCADExecutable(path)
+		if err == nil {
+			return info, nil
+		}
+		lastErr = err
 	}
-
-	versionStr := strings.TrimSpace(string(outputVer))
-
-	// Get the path for future use
-	path, err := exec.LookPath("openscad")
-	if err != nil {
-		// If we can run it but can't find the path, just use "openscad"
-		path = "openscad"
+	if lastErr == nil {
+		lastErr = exec.ErrNotFound
 	}
-
-	return OpenSCADVersion{
-		Version:     versionStr,
-		Path:        path,
-		IsOutOfDate: false,
-	}, nil
+	return OpenSCADVersion{}, openSCADNotFoundError(lastErr)
 }
 
-// ProbeOpenSCAD reports whether the openscad CLI is on PATH and returns
-// the trimmed combined output of `openscad --version` and the resolved path.
+var openSCADVersionYearPattern = regexp.MustCompile(`\b(20\d{2})\b`)
+
+// openSCADVersionYear extracts the release year from the output of
+// `openscad --version`, which is usually "OpenSCAD version 2024.01.02".
+func openSCADVersionYear(version string) (int, bool) {
+	match := openSCADVersionYearPattern.FindStringSubmatch(version)
+	if match == nil {
+		return 0, false
+	}
+	year, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0, false
+	}
+	return year, true
+}
+
+// openSCADVersionIsOutOfDate reports whether a parsed OpenSCAD version is older
+// than the minimum supported release. Unrecognised version strings are treated
+// as unknown rather than old, so a custom build is not flagged incorrectly.
+func openSCADVersionIsOutOfDate(version string) bool {
+	year, ok := openSCADVersionYear(version)
+	return ok && year < OPENSCAD_VERSION_WARN_IF_OLDER_THAN
+}
+
+// ProbeOpenSCAD reports whether a usable OpenSCAD CLI is installed and returns
+// the trimmed combined output of its --version command plus the resolved path.
 func ProbeOpenSCAD() (OpenSCADVersion, error) {
 	return findOpenSCAD()
 }
@@ -4649,13 +4701,14 @@ func generateSTL(ctx context.Context, instance *models.InstanceConfig, config *m
 	return result, nil
 }
 
+// FindOpenSCAD returns the path of the preferred OpenSCAD executable. It
+// exits with install guidance when no usable executable is found.
 func FindOpenSCAD() string {
-	// Use exec.LookPath which is cross-platform
-	path, err := exec.LookPath("openscad")
+	info, err := findOpenSCAD()
 	if err != nil {
-		log.Fatalf("%v", openSCADNotFoundError(err))
+		log.Fatalf("%v", err)
 	}
-	return path
+	return info.Path
 }
 
 func resolveOpenSCADCommand(config *models.Config) string {
@@ -4759,9 +4812,12 @@ func BuildReportMeta(params models.BuildReportMetaParams, results models.Results
 		Results:               results,
 		RepositoryStatus:      params.RepositoryStatus,
 	}
+	reportMeta.OpenSCADMinimumVersion = OpenSCADMinimumVersionLabel()
 	if params.Config != nil {
 		reportMeta.ConfigVersion = params.Config.Design.Version
 		reportMeta.HasConfiguredTests = hasConfiguredTests(params.Config, params.Instances)
+		reportMeta.OpenSCADVersion = OpenSCADVersionLabel(params.Config.OpenSCADVersion)
+		reportMeta.OpenSCADOutOfDate = openSCADVersionIsOutOfDate(params.Config.OpenSCADVersion)
 	}
 
 	return reportMeta

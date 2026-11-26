@@ -33,22 +33,24 @@ the application can modify project files and launch local programs.
 
 Before using openscadgen, you need:
 
-1. **OpenSCAD** - The tool requires OpenSCAD to be installed and available in your PATH
+1. **OpenSCAD** - The tool requires OpenSCAD to be installed. A nightly build is preferred automatically when one is installed; otherwise `openscad` is used from your PATH.
 2. **A config file** - A `.toml` configuration file that defines your project
 3. **OpenSCAD files** - The `.scad` files you want to generate variations of
 
 ## Compatibility
 
-`openscadgen` ships native x86-64 and ARM64 binaries for the desktop platforms below. It invokes the `openscad` command on your `PATH`; check the renderer it will use with `openscad --version`.
+`openscadgen` ships native x86-64 and ARM64 binaries for the desktop platforms below. When both are installed, it prefers a nightly OpenSCAD build over the stable `openscad` command on your `PATH`: it looks for `openscad-nightly`, then the standard nightly install folders (for example `C:\Program Files\OpenSCAD (Nightly)`), then `openscad`. The OpenSCAD status widget in the web UI shows the executable and version actually in use; set `custom_openscad_command` in a project config to force a specific build.
 
 | Platform | openscadgen | OpenSCAD releases | Known limitations |
 | --- | --- | --- | --- |
 | macOS (Intel, Apple Silicon) | Supported | Current stable and nightly snapshots | The server's OpenSCAD and BOSL2 install/upgrade buttons require Homebrew and are macOS-only. macOS may require allowing the downloaded binary in Privacy & Security. |
 | Linux (x86-64, ARM64) | Supported | Ubuntu CI's packaged stable release; current nightly is also exercised by the release workflow | Install OpenSCAD and its EGL/OpenGL runtime libraries for headless rendering. Use your distribution's package manager to install or upgrade OpenSCAD. |
-| Windows (x86-64, ARM64) | Supported | Current stable releases | Install OpenSCAD and manage libraries manually; the server's install/upgrade buttons are not available. Windows Security may require unblocking the downloaded executable. |
+| Windows (x86-64, ARM64) | Supported | Current stable and nightly releases | Install OpenSCAD and manage libraries manually; the server's install/upgrade buttons are not available. Windows Security may require unblocking the downloaded executable. |
 | Docker host (any OS supported by Docker) | Supported through the Linux container | The image supplies Debian's OpenSCAD package and BOSL2 | Local desktop integration, including opening a SCAD file in the host GUI, is not available from the container. |
 
 OpenSCAD is responsible for parsing and rendering each model, so a model's own libraries, fonts, and features can impose stricter requirements than this matrix. Nightly builds are useful for newer renderer features, but can change behaviour; pin a known OpenSCAD version when reproducible exports matter.
+
+OpenSCADGen warns at startup and in the web UI when the selected OpenSCAD reports a release older than 2024. Older releases can fail to resolve libraries or write export paths correctly, so upgrade OpenSCAD before relying on a render.
 
 ## Quick Start
 
@@ -315,7 +317,7 @@ This is useful when you want to use a parameter for organization but it's not ne
 
 The config file format uses [toml](https://toml.io/en/) and some examples are include below and more are in the 'examples' directory
 
-To run the tool, you need to have a config file and OpenSCAD executable file available on PATH.
+To run the tool, you need to have a config file and a usable OpenSCAD executable. A nightly build is preferred automatically when one is installed; otherwise `openscad` must be on PATH.
 
 To run, use: 
 ```

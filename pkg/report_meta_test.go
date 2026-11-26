@@ -6,6 +6,22 @@ import (
 	"github.com/kiwikid/openscadgen/pkg/models"
 )
 
+func TestBuildReportMetaFlagsOldOpenSCAD(t *testing.T) {
+	base := models.BuildReportMetaParams{Config: &models.Config{}}
+	base.Config.OpenSCADVersion = "OpenSCAD version 2021.01"
+
+	meta := BuildReportMeta(base, models.Results{})
+	if !meta.OpenSCADOutOfDate {
+		t.Fatal("expected old OpenSCAD to be flagged")
+	}
+	if meta.OpenSCADVersion != "2021.01" {
+		t.Fatalf("OpenSCADVersion = %q; want 2021.01", meta.OpenSCADVersion)
+	}
+	if meta.OpenSCADMinimumVersion != OpenSCADMinimumVersionLabel() {
+		t.Fatalf("OpenSCADMinimumVersion = %q", meta.OpenSCADMinimumVersion)
+	}
+}
+
 func TestBuildReportMetaDetectsConfiguredTests(t *testing.T) {
 	base := models.BuildReportMetaParams{Config: &models.Config{}}
 	if meta := BuildReportMeta(base, models.Results{}); meta.HasConfiguredTests {

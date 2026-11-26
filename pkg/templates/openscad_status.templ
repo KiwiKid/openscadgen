@@ -14,6 +14,7 @@ type OpenSCADNavView struct {
 	Available           bool
 	Path                string
 	Version             string
+	MinimumVersion      string
 	Error               string
 	OutOfDate           bool
 	InstallSupported    bool
@@ -38,7 +39,11 @@ templ OpenSCADNavWidget(v OpenSCADNavView) {
 			<summary class="openscad-nav-summary">
 				<span class="is-inline-flex" style="gap:0.35rem; flex-wrap:wrap; align-items:center;">
 					if v.Available {
-						<span class="tag is-success is-light">OpenSCAD OK</span>
+						if v.OutOfDate {
+							<span class="tag is-warning" title={ fmt.Sprintf("OpenSCAD %s is older than the supported minimum (%s or newer)", v.Version, v.MinimumVersion) }>OpenSCAD out of date</span>
+						} else {
+							<span class="tag is-success is-light">OpenSCAD OK</span>
+						}
 					} else {
 						<span class="tag is-danger is-light">No OpenSCAD</span>
 					}
@@ -95,7 +100,13 @@ templ OpenSCADNavWidget(v OpenSCADNavView) {
 					<p class="mb-1 mt-2"><strong>Version</strong></p>
 					<pre class="p-2" style="white-space:pre-wrap;word-break:break-all;background:rgba(0,0,0,0.04);border-radius:4px;">{ v.Version }</pre>
 					if v.OutOfDate {
-						<p class="has-text-warning mt-2">Flagged out-of-date.</p>
+						<article class="message is-warning is-light mt-2 mb-2">
+							<div class="message-body py-2 px-3">
+								<p class="has-text-weight-semibold mb-1">OpenSCAD is out of date</p>
+								<p class="mb-1">OpenSCAD { v.Version } is older than the supported minimum ({ v.MinimumVersion } or newer). Rendering may fail or produce different results.</p>
+								<a href="https://openscad.org/downloads.html" target="_blank" rel="noopener">Download current OpenSCAD</a>
+							</div>
+						</article>
 					}
 					if !v.InstallSupported {
 						<p class="has-text-grey mt-2">OpenSCAD install not supported (supported are { v.InstallSupportLabel }).</p>

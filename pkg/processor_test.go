@@ -28,11 +28,18 @@ func (e *recordingRenderEngine) Render(_ context.Context, request RenderRequest)
 	return RenderResponse{Command: "test-renderer", Duration: time.Millisecond, Artifact: []byte("rendered artifact\n")}, nil
 }
 
-// writeFakeOpenSCAD writes a renderer stand-in. POSIX uses a shell script;
-// Windows uses a .cmd file so exec.LookPath and exec.Command can run it.
+// writeFakeOpenSCAD writes a renderer stand-in named openscad. POSIX uses a
+// shell script; Windows uses a .cmd file so exec.LookPath and exec.Command can
+// run it.
 func writeFakeOpenSCAD(t *testing.T, dir, unixBody, windowsBody string) string {
 	t.Helper()
-	name := "openscad"
+	return writeFakeOpenSCADNamed(t, dir, "openscad", unixBody, windowsBody)
+}
+
+// writeFakeOpenSCADNamed writes a renderer stand-in under the given command
+// name, adding the .cmd suffix on Windows so exec.LookPath can find it.
+func writeFakeOpenSCADNamed(t *testing.T, dir, name, unixBody, windowsBody string) string {
+	t.Helper()
 	body := unixBody
 	if runtime.GOOS == "windows" {
 		name += ".cmd"
@@ -577,6 +584,7 @@ func TestTomlDecodeErrorSnippet(t *testing.T) {
 }
 
 func TestProcess_RecordsFailedInstanceRunDetails(t *testing.T) {
+	isolateOpenSCADHostInstalls(t)
 	tmpDir := t.TempDir()
 	if err := InitLogger(filepath.Join(tmpDir, "test.log")); err != nil {
 		t.Fatalf("InitLogger: %v", err)
