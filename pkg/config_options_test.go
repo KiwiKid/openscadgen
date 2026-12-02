@@ -23,6 +23,7 @@ func TestConfigOptionPathsCoverSchema(t *testing.T) {
 		"[openscadgen].custom_openscad_output_format":            {},
 		"[openscadgen].custom_openscad_args":                     {},
 		"[openscadgen].export_image_quality":                     {},
+		"[openscadgen].single_file_report":                       {},
 		"[openscadgen].images":                                   {},
 		"[openscadgen].image":                                    {},
 		"[openscadgen].export_text_sizing":                       {},

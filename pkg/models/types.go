@@ -64,6 +64,11 @@ type DesignConfig struct {
 	// Empty means the default "-". Set it to "/" to keep the old behaviour.
 	// ASCII only: OpenSCAD 2021 rewrites Unicode slash lookalikes in export paths.
 	ExportNameSlashReplacement string `toml:"export_name_slash_replacement" validate:"omitempty,max=8,ascii"`
+	// SingleFileReport is experimental. When set, the generated report.html
+	// embeds every preview image as a data URI so the one file can be shared or
+	// archived on its own. Styles and scripts still come from CDNs, so an
+	// internet connection is needed for the full look.
+	SingleFileReport bool `toml:"single_file_report"`
 }
 
 type GeometryTest struct {
@@ -174,6 +179,7 @@ type CmdFlags struct {
 	BuildSite                    bool   `json:"build_site"`
 	BuildSiteIgnoreSections      string `json:"build_site_ignore_sections"`
 	BrowserReport                bool   `json:"browser_report"`
+	SingleFileReport             bool   `json:"single_file_report"`
 }
 
 type OutputPaths struct {
@@ -237,6 +243,7 @@ type Config struct {
 	NoInput                      bool
 	ConfigOptionsTopic           string
 	BrowserReport                bool
+	SingleFileReport             bool
 }
 
 type InputPath struct {

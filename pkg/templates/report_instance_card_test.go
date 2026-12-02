@@ -2,6 +2,7 @@ package templates
 
 import (
 	"context"
+	"encoding/base64"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -132,6 +133,47 @@ func TestImageURLsResolveToTheGeneratedExportImage(t *testing.T) {
 				t.Fatalf("image URL %q does not point to a real output image: %v", src, err)
 			}
 		})
+	}
+}
+
+func TestEmbeddedReportImagesBecomeDataURIs(t *testing.T) {
+	exportRoot := filepath.Join(t.TempDir(), "export", "v0.1")
+	imagePath := filepath.Join(exportRoot, "img", "part-nice.png")
+	if err := os.MkdirAll(filepath.Dir(imagePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const pixels = "\x89PNG\r\n\x1a\n not really a png, but byte-for-byte round-trippable"
+	if err := os.WriteFile(imagePath, []byte(pixels), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	src := buildReportImageURL(ReportModeEmbedded, imagePath, exportRoot, exportRoot, "cache-bust")
+	const prefix = "data:image/png;base64,"
+	if !strings.HasPrefix(src, prefix) {
+		t.Fatalf("embedded report image URL %q does not start with %q", src, prefix)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(src, prefix))
+	if err != nil {
+		t.Fatalf("embedded image is not valid base64: %v", err)
+	}
+	if string(decoded) != pixels {
+		t.Fatalf("embedded image bytes = %q, want the generated render bytes", decoded)
+	}
+
+	// Every reference to the same render must reuse one encoding.
+	if again := buildReportImageURL(ReportModeEmbedded, imagePath, exportRoot, exportRoot, ""); again != src {
+		t.Fatal("embedded image URL is not stable between references")
+	}
+
+	// A missing image falls back to a path that works when the report keeps its
+	// img/ folder, and never blocks the report.
+	missing := filepath.Join(exportRoot, "img", "gone.png")
+	if fallback := buildReportImageURL(ReportModeEmbedded, missing, exportRoot, exportRoot, ""); fallback != "img/gone.png" {
+		t.Fatalf("missing embedded image fallback = %q, want relative path %q", fallback, "img/gone.png")
+	}
+
+	if title := reportImageFailureMessage(ReportModeEmbedded, imagePath, exportRoot, exportRoot, ""); strings.Contains(title, "data:") {
+		t.Fatalf("embedded failure message repeats the data URI: %q", title)
 	}
 }
 

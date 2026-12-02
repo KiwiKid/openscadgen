@@ -68,6 +68,10 @@ func ParseFlags() models.CmdFlags {
 	flag.BoolVar(&cmdFlags.BrowserReport, "browser-report", false, browserReportDesc)
 	flag.BoolVar(&cmdFlags.BrowserReport, "br", false, "Alias for -browser-report")
 
+	singleFileReportDesc := "EXPERIMENTAL: write report.html as a single self-contained file with preview images embedded, so it can be shared without the img/ folder"
+	flag.BoolVar(&cmdFlags.SingleFileReport, "single-file-report", false, singleFileReportDesc)
+	flag.BoolVar(&cmdFlags.SingleFileReport, "sfr", false, "Alias for -single-file-report")
+
 	flag.BoolVar(&cmdFlags.Version, "version", false, "just output the openscadgen and openscad version number")
 	flag.BoolVar(&cmdFlags.Version, "v", false, "Alias for -version")
 

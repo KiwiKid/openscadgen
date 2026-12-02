@@ -630,6 +630,7 @@ type StartProcessingForm struct {
 	SkipRender             bool   `json:"skip_render" form:"skip_render"`
 	SkipReadme             bool   `json:"skip_readme" form:"skip_readme"`
 	LowQuality             bool   `json:"low_quality" form:"low_quality"`
+	SingleFileReport       bool   `json:"single_file_report" form:"single_file_report"`
 	RunTests               bool   `json:"run_tests" form:"run_tests"`
 	RunAll                 bool   `json:"run_all" form:"run_all"`
 }
@@ -652,6 +653,7 @@ func formToCmdFlags(form StartProcessingForm) models.CmdFlags {
 		ServerPort:        0,
 		SkipRender:        form.SkipRender,
 		SkipReadme:        form.SkipReadme,
+		SingleFileReport:  form.SingleFileReport,
 		EnableFileWatcher: false,
 	}
 }
@@ -719,6 +721,7 @@ func handlePUTRequest(w http.ResponseWriter, r *http.Request) {
 		form.SkipRender = r.FormValue("skip_render") == "true" || r.FormValue("skip_render") == "1" || r.FormValue("skip_render") == "on"
 		form.SkipReadme = r.FormValue("skip_readme") == "true" || r.FormValue("skip_readme") == "1" || r.FormValue("skip_readme") == "on"
 		form.LowQuality = r.FormValue("low_quality") == "true" || r.FormValue("low_quality") == "1" || r.FormValue("low_quality") == "on"
+		form.SingleFileReport = r.FormValue("single_file_report") == "true" || r.FormValue("single_file_report") == "1" || r.FormValue("single_file_report") == "on"
 		form.RunTests = r.FormValue("run_tests") == "true" || r.FormValue("run_tests") == "1" || r.FormValue("run_tests") == "on"
 		form.RunAll = r.FormValue("run_all") == "true" || r.FormValue("run_all") == "1" || r.FormValue("run_all") == "on"
 	}

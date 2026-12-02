@@ -259,6 +259,36 @@ export/
 
 The `report.html` file provides a visual overview of all generated files with images and metadata, making it easy to browse your results.
 
+### Single-file report (experimental)
+
+Set `single_file_report = true` in `[openscadgen]`, or pass `-single-file-report`
+(`-sfr`), to write `report.html` with every preview image embedded as a data URI:
+
+```toml
+[openscadgen]
+single_file_report = true
+```
+
+```bash
+./openscadgen -c config.toml -sfr
+```
+
+The one HTML file can then be emailed, archived, or opened from anywhere without
+the accompanying `img/` folder. It is off by default and marked experimental.
+
+Notes:
+
+- Only the images are embedded. Styles (Bulma, Bootstrap, Font Awesome) and
+  scripts (Alpine, htmx) still load from CDNs, so an internet connection is
+  needed for the full look; without one the page falls back to unstyled but
+  complete content.
+- The `img/` folder, `browser/` folder, and STL files are still written as usual.
+- Embedding inflates each PNG by about a third. Images larger than 12 MiB are
+  left as links so a single oversized render cannot produce an unusable page.
+- In the web UI, **Advanced Options → Single-file report (experimental)** does the
+  same for one processing run. Server mode normally renders the report on demand;
+  ticking the box also writes the portable `report.html` to the export folder.
+
 ### Browser rendering (optional)
 
 Add `-browser-report` (`-br`) to embed a browser renderer in the report:
@@ -534,6 +564,7 @@ File tools refuse paths inside `.git`, so a model cannot rewrite `.git/config` o
 -pid                  Include optional_part_id_letter variable
 -fi                   Set build info in file attributes (default: true)
 -br, -browser-report  Embed the OpenSCAD WebAssembly browser renderer in report.html
+-sfr, -single-file-report  EXPERIMENTAL: embed preview images in report.html so it is one shareable file
 ```
 
 ## Project Management

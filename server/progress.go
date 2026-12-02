@@ -519,7 +519,10 @@ func StartProcessingJobWithError(config *models.Config) (string, error) {
 func enqueueProcessingJob(id string, config *models.Config, configInputPath string, updates chan string) error {
 	return renderJobQueue.submit(id, func(ctx context.Context) {
 		progressReporter := NewHTMLProgressReporter(updates, config, id, configInputPath)
-		result, err := pkg.Process(config, progressReporter, ctx.Done(), pkg.Operations{GenerateReport: false}, true)
+		// Server mode normally renders the report on demand and never writes it
+		// to disk. The experimental single-file option asks for a portable
+		// report.html, so let the normal report stage produce one.
+		result, err := pkg.Process(config, progressReporter, ctx.Done(), pkg.Operations{GenerateReport: config.SingleFileReport}, true)
 		mu.Lock()
 		if hasTestResults(result) {
 			summary := testRunSummary(result)

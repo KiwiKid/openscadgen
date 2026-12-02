@@ -2141,6 +2141,9 @@ func LoadConfig(configData string, flags models.CmdFlags, configPath string) (*m
 	conf.SetBuildInfoInFileAttributes = flags.SetBuildInfoInFileAttributes
 	conf.DangerouslySkipPermissions = flags.DangerouslySkipPermissions
 	conf.BrowserReport = flags.BrowserReport
+	// The flag or the config file can both ask for the experimental single-file
+	// report; either one is enough.
+	conf.SingleFileReport = conf.Design.SingleFileReport || flags.SingleFileReport
 
 	conf.StopOnError = flags.StopOnError
 	conf.ConfigFile = configPath
@@ -3440,9 +3443,11 @@ func GenerateInstances(config *models.Config, configuredInstanceConfig models.Co
 				instance.Params[k] = v
 			}
 
-			// Add non-ignored parameters that don't have multiple values
+			// Add non-ignored parameters that don't have multiple values.
+			// Direct array parameters are excluded from parameter combinations but
+			// still need to reach the renderer as one literal OpenSCAD array.
 			for k, v := range filteredParams {
-				if !paramHasMultipleValues(v) {
+				if !paramHasMultipleValues(v) || slices.Contains(configuredInstanceConfig.DirectArrayParams, k) {
 					instance.Params[k] = v
 				}
 			}
@@ -4862,6 +4867,16 @@ func GenerateOutputReport(config *models.Config, instances []models.InstanceConf
 	}
 
 	outputFile := filepath.Join(outputDir, "report.html")
+
+	// The experimental single-file report only changes how images are
+	// referenced, so it applies to the plain saved report. "pages" keeps
+	// relative paths because that output is a browsable folder.
+	if config.SingleFileReport && reportMode == "" {
+		reportMode = templates.ReportModeEmbedded
+		if config.Debug {
+			LogKeyValuePair("Report mode", reportMode)
+		}
+	}
 
 	if config.Debug {
 		LogKeyValuePair("REPORT OUTPUT", outputFile)

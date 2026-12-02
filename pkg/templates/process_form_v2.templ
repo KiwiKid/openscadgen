@@ -180,7 +180,15 @@ templ ProcessFormV2(reportMeta models.ReportMeta) {
 										Skip README generation
 									</label>
 								</div>
+								<div class="control">
+									<label class="checkbox" title="Writes report.html with every preview image embedded, so the single file can be shared without the img/ folder. Styles and scripts still load from CDNs.">
+										<input type="checkbox" name="single_file_report" value="true"/>
+										Single-file report
+										<span class="tag is-warning is-light is-small ml-1">experimental</span>
+									</label>
+								</div>
 							</div>
+							<p class="help">Single-file report embeds preview images in report.html. The img/ folder is still written; the page just no longer needs it.</p>
 						</div>
 						<div class="field">
 							<label class="label">Max Instances</label>
