@@ -59,6 +59,16 @@ type DesignConfig struct {
 	ConfiguredInstanceConfig []ConfiguredInstanceConfig `toml:"instances"`
 	DontUseManifold          bool                       `toml:"dont_use_manifold"`
 	Tests                    []GeometryTest             `toml:"tests"`
+	// ExportNameSlashReplacement replaces "/" and "\" inside substituted values
+	// so a value such as "1/4" stays one filename instead of creating folders.
+	// Empty means the default "-". Set it to "/" to keep the old behaviour.
+	// ASCII only: OpenSCAD 2021 rewrites Unicode slash lookalikes in export paths.
+	ExportNameSlashReplacement string `toml:"export_name_slash_replacement" validate:"omitempty,max=8,ascii"`
+	// SingleFileReport is experimental. When set, the generated report.html
+	// embeds every preview image as a data URI so the one file can be shared or
+	// archived on its own. Styles and scripts still come from CDNs, so an
+	// internet connection is needed for the full look.
+	SingleFileReport bool `toml:"single_file_report"`
 }
 
 type GeometryTest struct {
@@ -157,12 +167,19 @@ type CmdFlags struct {
 	LowQuality                   bool   `json:"low_quality"`
 	EnableFileWatcher            bool   `json:"enable_file_watcher"`
 	ShowAI                       bool   `json:"show_ai"`
+	MCPStdio                     bool   `json:"mcp_stdio"`
+	MCPDetail                    string `json:"mcp_detail"`
+	MCPReadOnly                  bool   `json:"mcp_read_only"`
+	MCPAllowPush                 bool   `json:"mcp_allow_push"`
+	MCPRoots                     string `json:"mcp_roots"`
 	DeleteExportSTLsDir          string `json:"delete_export_stls_dir"`
 	DangerouslySkipPermissions   bool   `json:"dangerously_skip_permissions"`
 	BuildPages                   bool   `json:"build_pages"`
 	PagesOutputDir               string `json:"pages_output_dir"`
 	BuildSite                    bool   `json:"build_site"`
 	BuildSiteIgnoreSections      string `json:"build_site_ignore_sections"`
+	BrowserReport                bool   `json:"browser_report"`
+	SingleFileReport             bool   `json:"single_file_report"`
 }
 
 type OutputPaths struct {
@@ -225,6 +242,8 @@ type Config struct {
 	InitProjectTemplate          string
 	NoInput                      bool
 	ConfigOptionsTopic           string
+	BrowserReport                bool
+	SingleFileReport             bool
 }
 
 type InputPath struct {
@@ -446,18 +465,26 @@ func GetFileName(path string) string {
 	return fileName
 }
 
-func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParams map[string]interface{}, ignoredParams []string, formatToUse string, version string, fileName string, quality string, instanceName string, partIdLetter string) string {
+func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParams map[string]interface{}, ignoredParams []string, formatToUse string, version string, fileName string, quality string, instanceName string, partIdLetter string, slashReplacement string) string {
+	// Substitute parameter values through a filename-safe form. Slashes are
+	// replaced here, before the value reaches the path, so "1/4" becomes one
+	// filename instead of a folder plus file. Literal slashes in the template
+	// still act as subdirectories.
+	valueReplacement := exportNameSlashReplacementOrDefault(slashReplacement)
+
 	// First replace instance parameters and global parameters from instance params
 	for key, value := range instanceParams {
-		formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", fmt.Sprintf("%v", value))
-		formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", fmt.Sprintf("%v", value))
+		safeValue := sanitizeExportNameValue(fmt.Sprintf("%v", value), valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", safeValue)
+		formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", safeValue)
 	}
 
 	// Then replace any remaining global parameters that weren't in instance params
 	for key, value := range globalParams {
 		if _, exists := instanceParams[key]; !exists {
-			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", fmt.Sprintf("%v", value))
-			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", fmt.Sprintf("%v", value))
+			safeValue := sanitizeExportNameValue(fmt.Sprintf("%v", value), valueReplacement)
+			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", safeValue)
+			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", safeValue)
 		} else {
 			formatToUse = strings.ReplaceAll(formatToUse, "{"+key+"}", "")
 			formatToUse = strings.ReplaceAll(formatToUse, "${"+key+"}", "")
@@ -471,15 +498,17 @@ func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParam
 	formatToUse = strings.ReplaceAll(formatToUse, "${part_id_letter}", partIdLetter)
 
 	if quality != "" {
-		formatToUse = strings.ReplaceAll(formatToUse, "{quality}", quality)
-		formatToUse = strings.ReplaceAll(formatToUse, "${quality}", quality)
+		safeQuality := sanitizeExportNameValue(quality, valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{quality}", safeQuality)
+		formatToUse = strings.ReplaceAll(formatToUse, "${quality}", safeQuality)
 	}
 
 	if instanceName != "" {
-		formatToUse = strings.ReplaceAll(formatToUse, "{name}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "${name}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "{instanceName}", instanceName)
-		formatToUse = strings.ReplaceAll(formatToUse, "${instanceName}", instanceName)
+		safeInstanceName := sanitizeExportNameValue(instanceName, valueReplacement)
+		formatToUse = strings.ReplaceAll(formatToUse, "{name}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "${name}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "{instanceName}", safeInstanceName)
+		formatToUse = strings.ReplaceAll(formatToUse, "${instanceName}", safeInstanceName)
 	}
 
 	for _, ignoredParam := range ignoredParams {
@@ -497,6 +526,27 @@ func MakeFileNameReplacements(globalParams map[string]interface{}, instanceParam
 	}
 
 	return formatToUse
+}
+
+// DefaultExportNameSlashReplacement is used when the config does not set
+// export_name_slash_replacement. A hyphen keeps fraction-like values such as
+// "1/4" readable and safe on every filesystem.
+const DefaultExportNameSlashReplacement = "-"
+
+func exportNameSlashReplacementOrDefault(replacement string) string {
+	if replacement == "" {
+		return DefaultExportNameSlashReplacement
+	}
+	return replacement
+}
+
+// sanitizeExportNameValue makes one substituted value safe to embed in an
+// export path. Both slash kinds are replaced because "/" separates folders on
+// every platform and "\" does so on Windows.
+func sanitizeExportNameValue(value string, slashReplacement string) string {
+	value = strings.ReplaceAll(value, "/", slashReplacement)
+	value = strings.ReplaceAll(value, "\\", slashReplacement)
+	return value
 }
 
 // removeUnreplacedPlaceholders removes any remaining {param} or ${param} placeholders
@@ -696,41 +746,85 @@ type ReportMeta struct {
 	Results               Results
 	TestRun               *TestRunSummary
 	RepositoryStatus      *RepositoryStatus
+
+	// BrowserRendering enables the optional WebAssembly renderer in the
+	// generated report. BrowserBundleJSON contains the versioned data payload;
+	// it is already JSON-escaped for use inside a script element.
+	BrowserRendering  bool
+	BrowserBundleJSON string
+	BrowserAssetsBase string
+
+	// OpenSCADVersion and OpenSCADOutOfDate let the report warn when the
+	// renderer used for this run is older than the supported release.
+	OpenSCADVersion        string
+	OpenSCADOutOfDate      bool
+	OpenSCADMinimumVersion string
 }
 
-type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+// MCPProjectInfo is one project folder discovered under an MCP root.
+type MCPProjectInfo struct {
+	Label      string `json:"label"`
+	Root       string `json:"root"`
+	ConfigPath string `json:"config_path"`
 }
 
-type ChatPageData struct {
-	Title                   string
-	ShowAI                  bool
-	Messages                []ChatMessage
-	HistoryJSON             string
-	Draft                   string
-	Provider                string
-	OpenAIAvailable         bool
-	DeepSeekAvailable       bool
-	OpenAIDefaultModel      string
-	DeepSeekDefaultModel    string
-	Model                   string
-	Error                   string
-	Notice                  string
-	APIKeyConfigured        bool
-	APIKeyLabel             string
-	ProjectLabel            string
-	ProjectPath             string
-	ProjectToolsEnabled     bool
-	ContextFileLabel        string
-	ContextFilePath         string
-	ContextIncluded         bool
-	AsyncEnabled            bool
-	ConfigAutomationEnabled bool
-	HomeURL                 string
-	BackURL                 string
-	ActionURL               string
-	ResetURL                string
-	RunURL                  string
-	StatusURL               string
+// MCPParamInfo describes one tool parameter for the AI settings page.
+type MCPParamInfo struct {
+	Name        string
+	Type        string
+	Required    bool
+	Description string
+}
+
+// MCPToolInfo is a read-only rendering of one advertised MCP tool.
+type MCPToolInfo struct {
+	Name         string
+	Title        string
+	Category     string
+	Description  string
+	ReadOnly     bool
+	RequiresPush bool
+	Gated        bool
+	Params       []MCPParamInfo
+}
+
+// MCPClientSnippet is one copy-ready client configuration example.
+type MCPClientSnippet struct {
+	Title   string
+	Client  string
+	Format  string
+	Content string
+}
+
+// AISettingsPageData is the view model for the read-only AI/MCP settings page.
+// The page never persists anything: every value is derived from flags and the
+// process environment, so it reports effective configuration only.
+type AISettingsPageData struct {
+	Title           string
+	Enabled         bool
+	HTTPMounted     bool
+	StdioMode       bool
+	EndpointURL     string
+	ProgressPath    string
+	StdioCommand    string
+	ProtocolVersion string
+	DetailLevel     string
+	ReadOnly        bool
+	AllowPush       bool
+	Roots           []string
+	BindAddress     string
+	LoopbackOnly    bool
+	Tools           []MCPToolInfo
+	Snippets        []MCPClientSnippet
+	Sources         []AISettingSource
+	Notices         []string
+}
+
+// AISettingSource documents where an effective setting came from.
+type AISettingSource struct {
+	Name    string
+	Value   string
+	Flag    string
+	Env     string
+	Default string
 }

@@ -44,7 +44,7 @@ Download the appropriate release asset from the [releases page](https://github.c
 ## Prerequisites
 
 Before using openscadgen, ensure you have:
-- **OpenSCAD** installed and available in your PATH
+- **OpenSCAD** installed. openscadgen prefers a nightly build when one is installed; otherwise it uses `openscad` from your PATH.
 - A `.toml` configuration file for your project
 - OpenSCAD files (`.scad`) you want to generate
 
@@ -92,6 +92,7 @@ scoop install openscadgen
 **OpenSCAD not found:**
 - Ensure OpenSCAD is installed and in your system PATH
 - Test with: `openscad --version`
+- A side-by-side nightly (for example `C:\Program Files\OpenSCAD (Nightly)` on Windows) is used automatically when present
 
 **OpenSCAD fails to start on Linux CI with `libEGL.so.1` missing:**
 - Install EGL/OpenGL runtime libs (Ubuntu/Debian):

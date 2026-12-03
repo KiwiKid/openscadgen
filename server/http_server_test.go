@@ -127,9 +127,11 @@ func TestHandleOpenSCADInstallRequiresPOST(t *testing.T) {
 
 func TestHandleOpenSCADLibraryActionInstallsBOSL2(t *testing.T) {
 	originalInstall := installLibrary
+	originalSync := syncGUILibraryPath
 	originalServerFolder := globalServerFolder
 	t.Cleanup(func() {
 		installLibrary = originalInstall
+		syncGUILibraryPath = originalSync
 		globalServerFolder = originalServerFolder
 	})
 	installed := false
@@ -138,6 +140,11 @@ func TestHandleOpenSCADLibraryActionInstallsBOSL2(t *testing.T) {
 			t.Fatalf("install library id = %q, want bosl2", id)
 		}
 		installed = true
+		return nil
+	}
+	synced := false
+	syncGUILibraryPath = func() error {
+		synced = true
 		return nil
 	}
 	globalServerFolder = t.TempDir()
@@ -149,6 +156,9 @@ func TestHandleOpenSCADLibraryActionInstallsBOSL2(t *testing.T) {
 
 	if !installed {
 		t.Fatal("expected BOSL2 installer to run")
+	}
+	if !synced {
+		t.Fatal("expected the OpenSCAD GUI library copy to be refreshed")
 	}
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body.String())
@@ -557,6 +567,7 @@ func TestHandlePUTRequestReturnsConfigValidationError(t *testing.T) {
 func TestHandleOpenSCADStatusWithoutBinary(t *testing.T) {
 	emptyBin := t.TempDir()
 	t.Setenv("PATH", emptyBin)
+	isolateOpenSCADHostInstall(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/openscad/status", nil)
 	rr := httptest.NewRecorder()
@@ -575,6 +586,18 @@ func TestHandleOpenSCADStatusWithoutBinary(t *testing.T) {
 	}
 	if got["path"] != "" || got["version"] != "" {
 		t.Fatalf("expected empty path/version, got %#v", got)
+	}
+}
+
+// isolateOpenSCADHostInstall keeps a side-by-side nightly installed on the test
+// host from satisfying code that expects OpenSCAD to be missing.
+func isolateOpenSCADHostInstall(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return
+	}
+	for _, key := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)", "LOCALAPPDATA"} {
+		t.Setenv(key, t.TempDir())
 	}
 }
 
@@ -603,7 +626,9 @@ func TestHandleOpenSCADStatusWithFakeBinary(t *testing.T) {
 	if got["error"] != "" {
 		t.Fatalf("unexpected data-error: %q", got["error"])
 	}
-	if got["version"] == "" || !strings.Contains(got["version"], "OpenSCAD fake") {
+	// The status endpoint renders the display label, which strips the
+	// "OpenSCAD " prefix from `openscad --version`.
+	if got["version"] != "fake 1.0" {
 		t.Fatalf("unexpected data-version: %q", got["version"])
 	}
 	if got["path"] == "" {

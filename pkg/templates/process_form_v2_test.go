@@ -46,3 +46,23 @@ func TestProcessFormsOnlyRenderRunTestsForConfiguredTests(t *testing.T) {
 		})
 	}
 }
+
+// TestProcessFormOffersExperimentalSingleFileReport keeps the opt-in visible but
+// clearly marked, and off by default.
+func TestProcessFormOffersExperimentalSingleFileReport(t *testing.T) {
+	var rendered strings.Builder
+	if err := ProcessFormV2(models.ReportMeta{}).Render(context.Background(), &rendered); err != nil {
+		t.Fatalf("render process form: %v", err)
+	}
+	body := rendered.String()
+
+	if !strings.Contains(body, `name="single_file_report"`) {
+		t.Fatal("process form is missing the single_file_report checkbox")
+	}
+	if strings.Contains(body, `name="single_file_report" value="true" checked`) {
+		t.Fatal("single-file report must be off by default")
+	}
+	if !strings.Contains(body, "experimental") {
+		t.Fatal("single-file report option should be labelled experimental")
+	}
+}
