@@ -626,7 +626,9 @@ func TestHandleOpenSCADStatusWithFakeBinary(t *testing.T) {
 	if got["error"] != "" {
 		t.Fatalf("unexpected data-error: %q", got["error"])
 	}
-	if got["version"] == "" || !strings.Contains(got["version"], "OpenSCAD fake") {
+	// The status endpoint renders the display label, which strips the
+	// "OpenSCAD " prefix from `openscad --version`.
+	if got["version"] != "fake 1.0" {
 		t.Fatalf("unexpected data-version: %q", got["version"])
 	}
 	if got["path"] == "" {
