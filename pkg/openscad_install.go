@@ -23,7 +23,10 @@ Open a new PowerShell window and verify:
 
 If it is still not found, add the folder containing openscad.exe (usually
 C:\Program Files\OpenSCAD) to your user PATH, then restart the terminal/IDE.
-Add the folder, not openscad.exe itself.`
+Add the folder, not openscad.exe itself.
+
+A nightly build installed side by side is detected automatically; it is usually
+in C:\Program Files\OpenSCAD (Nightly).`
 	case "darwin":
 		return `Install OpenSCAD with Homebrew:
   brew install --cask openscad
@@ -51,5 +54,5 @@ Then verify:
 }
 
 func openSCADNotFoundError(err error) error {
-	return fmt.Errorf("OpenSCAD not found in PATH.\n\n%s\n\nUnderlying error: %w", openSCADInstallGuidance(), err)
+	return fmt.Errorf("No usable OpenSCAD executable found. Checked openscad-nightly and openscad on PATH, plus the standard nightly install folders.\n\n%s\n\nUnderlying error: %w", openSCADInstallGuidance(), err)
 }

@@ -27,24 +27,44 @@ import (
 var configFiles []models.ConfigFile
 var fileWatcher *FileWatcher
 var fileWatcherEnabled bool
-var aiToolsEnabled bool
+var mcpToolsEnabled bool
 var globalServerFolder string
 var startOpenSCADFile = openOpenSCADFile
 var installOpenSCAD = installOpenSCADWithHomebrew
 var installLibrary = pkg.InstallOpenSCADLibrary
+var syncGUILibraryPath = pkg.EnsureOpenSCADGUILibraryPath
 
 func bosl2ManualInstallCommand() string {
-	if runtime.GOOS == "windows" {
-		return `$dir = Join-Path $HOME "Documents\OpenSCAD\libraries"
-New-Item -ItemType Directory -Force $dir | Out-Null
-if (Test-Path "$dir\BOSL2") { Rename-Item "$dir\BOSL2" "BOSL2.backup-$(Get-Date -Format s)" }
-git clone --depth 1 https://github.com/BelfrySCAD/BOSL2.git "$dir\BOSL2"`
+	libraryDir, err := pkg.ManagedOpenSCADLibraryDir()
+	if err != nil || strings.TrimSpace(libraryDir) == "" {
+		if runtime.GOOS == "windows" {
+			libraryDir = filepath.Join(os.Getenv("USERPROFILE"), "Documents", "OpenSCAD", "libraries")
+		} else {
+			libraryDir = filepath.Join(os.Getenv("HOME"), ".local", "share", "OpenSCAD", "libraries")
+		}
 	}
-	return `set -e
-mkdir -p "$HOME/.local/share/OpenSCAD/libraries"
-cd "$HOME/.local/share/OpenSCAD/libraries"
-if [ -d BOSL2 ]; then mv BOSL2 "BOSL2.backup-$(date +%s)"; fi
-git clone --depth 1 https://github.com/BelfrySCAD/BOSL2.git`
+	if runtime.GOOS == "windows" {
+		return fmt.Sprintf(`# Close OpenSCAD and any Explorer window showing BOSL2 first.
+$dir = '%s'
+$target = Join-Path $dir 'BOSL2'
+if (Test-Path (Join-Path $target '.git')) {
+    git -C $target fetch --depth 1 origin master
+    git -C $target reset --hard FETCH_HEAD
+} else {
+    if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+    git clone --depth 1 https://github.com/BelfrySCAD/BOSL2.git $target
+}`, libraryDir)
+	}
+	return fmt.Sprintf(`set -e
+mkdir -p '%s'
+target='%s/BOSL2'
+if [ -d "$target/.git" ]; then
+    git -C "$target" fetch --depth 1 origin master
+    git -C "$target" reset --hard FETCH_HEAD
+else
+    rm -rf "$target"
+    git clone --depth 1 https://github.com/BelfrySCAD/BOSL2.git "$target"
+fi`, libraryDir, libraryDir)
 }
 
 func openSCADManualInstallCommand(installNightly bool) string {
@@ -131,7 +151,14 @@ func tryListenOnPort(address string, portWasSpecified bool) (net.Listener, strin
 
 // StartServer starts the HTTP server with the specified folder for config files
 func StartServer(serverFolder string, cmdFlags models.CmdFlags, onStart func(port string) error) ServerInfo {
-	aiToolsEnabled = cmdFlags.ShowAI
+	mcpServerConfig = newMCPConfig(cmdFlags, serverFolder)
+	mcpToolsEnabled = mcpServerConfig.Enabled
+	if mcpToolsEnabled {
+		pkg.LogInfof("MCP enabled: %d tool(s), default detail %q", len(availableMCPTools(mcpServerConfig)), mcpServerConfig.Detail)
+		for _, notice := range mcpServerConfig.Notices {
+			pkg.LogWarnf("%s", notice)
+		}
+	}
 	bindAddress := strings.TrimSpace(cmdFlags.ServerAddress)
 	if bindAddress == "" {
 		bindAddress = "127.0.0.1"
@@ -140,6 +167,7 @@ func StartServer(serverFolder string, cmdFlags models.CmdFlags, onStart func(por
 	if cmdFlags.ServerPort != 0 {
 		portNumber = cmdFlags.ServerPort
 	}
+	mcpHTTPPort = portNumber
 	port := fmt.Sprintf(":%d", portNumber)
 	listenAddress := net.JoinHostPort(bindAddress, strconv.Itoa(portNumber))
 
@@ -185,10 +213,10 @@ func StartServer(serverFolder string, cmdFlags models.CmdFlags, onStart func(por
 	http.HandleFunc("/start", StartHandler)
 	http.HandleFunc("/progress", ProgressHandler)
 	http.HandleFunc("/cancel", CancelHandler)
-	http.HandleFunc("/chat", handleChatRequest)
 	http.HandleFunc("/tools", handleToolsRequest)
-	http.HandleFunc("/api/chat/run", handleChatRun)
-	http.HandleFunc("/api/chat/status", handleChatStatus)
+	http.HandleFunc("/ai", handleAISettingsPage)
+	http.HandleFunc("/mcp", handleMCPHTTP)
+	http.HandleFunc("/api/mcp/process/", handleMCPProcessStatus)
 	http.HandleFunc("/api/config", handleConfigRequest)
 	http.HandleFunc("/api/config/changed", handleConfigChanged)
 	http.HandleFunc("/api/config/options", handleConfigOptionsRequest)
@@ -450,7 +478,7 @@ func handleGETRequest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		configEntry := templates.EnterConfigPage(configFiles, globalServerFolder, aiToolsEnabled)
+		configEntry := templates.EnterConfigPage(configFiles, globalServerFolder, mcpToolsEnabled)
 		configEntry.Render(context.Background(), w)
 	} else {
 
@@ -501,7 +529,7 @@ func handleGETRequest(w http.ResponseWriter, r *http.Request) {
 
 		reportMeta := pkg.BuildReportMeta(models.BuildReportMetaParams{
 			IsServerMode:         true,
-			ShowAI:               aiToolsEnabled,
+			ShowAI:               mcpToolsEnabled,
 			ConfigFilePath:       decodedConfigEntryPath,
 			ServerFolder:         globalServerFolder,
 			Config:               config,
@@ -602,6 +630,7 @@ type StartProcessingForm struct {
 	SkipRender             bool   `json:"skip_render" form:"skip_render"`
 	SkipReadme             bool   `json:"skip_readme" form:"skip_readme"`
 	LowQuality             bool   `json:"low_quality" form:"low_quality"`
+	SingleFileReport       bool   `json:"single_file_report" form:"single_file_report"`
 	RunTests               bool   `json:"run_tests" form:"run_tests"`
 	RunAll                 bool   `json:"run_all" form:"run_all"`
 }
@@ -624,6 +653,7 @@ func formToCmdFlags(form StartProcessingForm) models.CmdFlags {
 		ServerPort:        0,
 		SkipRender:        form.SkipRender,
 		SkipReadme:        form.SkipReadme,
+		SingleFileReport:  form.SingleFileReport,
 		EnableFileWatcher: false,
 	}
 }
@@ -691,6 +721,7 @@ func handlePUTRequest(w http.ResponseWriter, r *http.Request) {
 		form.SkipRender = r.FormValue("skip_render") == "true" || r.FormValue("skip_render") == "1" || r.FormValue("skip_render") == "on"
 		form.SkipReadme = r.FormValue("skip_readme") == "true" || r.FormValue("skip_readme") == "1" || r.FormValue("skip_readme") == "on"
 		form.LowQuality = r.FormValue("low_quality") == "true" || r.FormValue("low_quality") == "1" || r.FormValue("low_quality") == "on"
+		form.SingleFileReport = r.FormValue("single_file_report") == "true" || r.FormValue("single_file_report") == "1" || r.FormValue("single_file_report") == "on"
 		form.RunTests = r.FormValue("run_tests") == "true" || r.FormValue("run_tests") == "1" || r.FormValue("run_tests") == "on"
 		form.RunAll = r.FormValue("run_all") == "true" || r.FormValue("run_all") == "1" || r.FormValue("run_all") == "on"
 	}
@@ -847,7 +878,7 @@ func handleOpenSCADStatus(w http.ResponseWriter, r *http.Request) {
 		v = templates.OpenSCADNavView{
 			Available:           true,
 			Path:                info.Path,
-			Version:             info.Version,
+			Version:             pkg.OpenSCADVersionLabel(info.Version),
 			OutOfDate:           info.IsOutOfDate,
 			InstallSupported:    runtime.GOOS == "darwin",
 			InstallSupportLabel: "darwin",
@@ -856,6 +887,7 @@ func handleOpenSCADStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.DetailsOpen = r.URL.Query().Get("isExpanded") == "1"
+	v.MinimumVersion = pkg.OpenSCADMinimumVersionLabel()
 	if !v.Available {
 		v.InstallSupported = runtime.GOOS == "darwin"
 		v.InstallSupportLabel = "darwin"
@@ -917,6 +949,14 @@ func handleOpenSCADInstall(w http.ResponseWriter, r *http.Request) {
 	writeToolActionResult(w, r, "is-success", "OpenSCAD installed", fmt.Sprintf("Installed %s. Reload the page to refresh its status.", installedVersion), "")
 }
 
+func openSCADLibrariesWithAccess(openscadPath string) []templates.LibraryLink {
+	libraries := pkg.OpenSCADLibraries()
+	if strings.TrimSpace(openscadPath) == "" {
+		return libraries
+	}
+	return pkg.CheckOpenSCADLibraryAccess(libraries, openscadPath)
+}
+
 func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -930,6 +970,7 @@ func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 	if bosl2Available {
 		actionLabel = "Upgrade"
 	}
+	openscadPath := ""
 	if err != nil {
 		v = templates.OpenSCADNavView{
 			Available:           false,
@@ -940,10 +981,11 @@ func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 			BOSL2ActionLabel:    actionLabel,
 		}
 	} else {
+		openscadPath = info.Path
 		v = templates.OpenSCADNavView{
 			Available:           true,
 			Path:                info.Path,
-			Version:             info.Version,
+			Version:             pkg.OpenSCADVersionLabel(info.Version),
 			OutOfDate:           info.IsOutOfDate,
 			InstallSupported:    runtime.GOOS == "darwin",
 			InstallSupportLabel: "darwin",
@@ -951,7 +993,8 @@ func handleToolsRequest(w http.ResponseWriter, r *http.Request) {
 			BOSL2ActionLabel:    actionLabel,
 		}
 	}
-	templates.ToolsPage(v, pkg.OpenSCADToolRegistry(), pkg.OpenSCADLibraries(), pkg.BuildHomeURL(globalServerFolder), aiToolsEnabled).Render(r.Context(), w)
+	v.MinimumVersion = pkg.OpenSCADMinimumVersionLabel()
+	templates.ToolsPage(v, pkg.OpenSCADToolRegistry(), openSCADLibrariesWithAccess(openscadPath), pkg.BuildHomeURL(globalServerFolder), mcpToolsEnabled).Render(r.Context(), w)
 }
 
 func handleConfigOptionsRequest(w http.ResponseWriter, r *http.Request) {
@@ -997,12 +1040,20 @@ func handleOpenSCADLibraryAction(w http.ResponseWriter, r *http.Request) {
 			writeToolActionResult(w, r, "is-danger", strings.ToUpper(libName)+" installation failed", err.Error(), bosl2ManualInstallCommand())
 			return
 		}
+		pkg.InvalidateOpenSCADLibraryAccessCache()
+		if err := syncGUILibraryPath(); err != nil {
+			pkg.LogWarnf("%s installed, but OpenSCAD's library copy could not be updated: %v", libName, err)
+		}
 		if err := pkg.RecordUpdateJournal(globalServerFolder, libName, "installed library", strings.ToUpper(libName)+" installed", "downloaded official library source archive", true); err != nil {
 			pkg.LogWarnf("%s update journal write failed: %v", libName, err)
 		}
 		writeToolActionResult(w, r, "is-success", strings.ToUpper(libName)+" installed", "Downloaded and validated the official library source archive. Reload OpenSCAD to use the updated library.", "")
 		if r.Header.Get("HX-Target") == "tools-results-content" {
-			_ = templates.OpenSCADLibraryList(pkg.OpenSCADLibraries(), true).Render(r.Context(), w)
+			openscadPath := ""
+			if info, err := pkg.ProbeOpenSCAD(); err == nil {
+				openscadPath = info.Path
+			}
+			_ = templates.OpenSCADLibraryList(openSCADLibrariesWithAccess(openscadPath), true).Render(r.Context(), w)
 		}
 	default:
 		http.Error(w, "unsupported library action", http.StatusNotImplemented)
@@ -1790,6 +1841,13 @@ func pathWithinDir(path, dir string) bool {
 }
 
 func openOpenSCADFile(path string) error {
+	// An already-running OpenSCAD ignores the OPENSCADPATH of a second launch,
+	// so make the managed libraries resolvable from OpenSCAD's own library
+	// folder as well. Failure is not fatal: a freshly launched instance still
+	// receives the environment below.
+	if err := syncGUILibraryPath(); err != nil {
+		pkg.LogWarnf("OpenSCAD GUI may not see OpenSCADGen libraries: %v", err)
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":

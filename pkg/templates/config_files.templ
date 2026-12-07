@@ -12,13 +12,6 @@ func configPickerPageURL(configFile models.ConfigFile, serverFolder string) stri
 		base64.StdEncoding.EncodeToString([]byte(serverFolder)))
 }
 
-func serverChatPageURL(serverFolder string) string {
-	if serverFolder == "" {
-		return "/chat"
-	}
-	return fmt.Sprintf("/chat?server_folder=%s", url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(serverFolder))))
-}
-
 templ EnterConfigPage(configFiles []models.ConfigFile, serverFolder string, showAI bool) {
 	<head>
 		<meta charset="UTF-8"/>
@@ -306,6 +299,26 @@ html, body {
                     color: var(--text-color);
                     margin-bottom: 0.25rem;
                 }
+                /* Bulma defaults labels/help/checkboxes to dark grey, which is unreadable
+                   on the dark page background (e.g. the create-project form). */
+                .dark .label,
+                .dark .help,
+                .dark .checkbox,
+                .dark .radio {
+                    color: var(--text-color) !important;
+                }
+                .dark .input,
+                .dark .textarea,
+                .dark .select select {
+                    background-color: var(--card-bg) !important;
+                    border-color: var(--border-color) !important;
+                    color: var(--text-color) !important;
+                }
+                .dark .input::placeholder,
+                .dark .textarea::placeholder {
+                    color: var(--text-color) !important;
+                    opacity: 0.65;
+                }
                 .config-files-wrap {
                     align-items: stretch;
                 }
@@ -477,7 +490,7 @@ html, body {
 					</div>
 					<div class="level-item">
 						if showAI {
-							<a href={ templ.SafeURL(serverChatPageURL(serverFolder)) } class="button is-light">AI Chat</a>
+							<a href="/ai" class="button is-light">AI &amp; MCP</a>
 						}
 					</div>
 					<div class="level-item">

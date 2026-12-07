@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/dustin/go-humanize"
 	"github.com/kiwikid/openscadgen/pkg/models"
+	"mime"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -140,6 +142,12 @@ func openInOpenSCADURL(sourcePath string, reportMeta models.ReportMeta) string {
 		url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(sourcePath))))
 }
 
+// reportAISettingsURL is the standalone AI/MCP settings page. It is a full page
+// rather than a report fragment, so links use a normal href.
+func reportAISettingsURL() string {
+	return "/ai"
+}
+
 templ DebugAlpineState(condition string, label string) {
 	<div class="filter-debug-row" style="display: flex; align-items: center; margin: 4px 0;">
 		<span style="width: 20px; text-align: center;">
@@ -196,6 +204,14 @@ func buildServerImageURL(outputPath string, serverFolder string, version string)
 }
 
 func buildReportImageURL(reportMode string, outputPath string, exportFolderPath string, serverFolder string, version string) string {
+	if reportMode == ReportModeEmbedded {
+		if dataURI, ok := imageDataURI(outputPath); ok {
+			return dataURI
+		}
+		// Keep the report usable if an image cannot be read: a relative path
+		// still works when report.html is kept beside its img/ folder.
+		return getRelativeImagePath(outputPath, exportFolderPath)
+	}
 	if reportMode == "pages" {
 		return getRelativeImagePath(outputPath, exportFolderPath)
 	}
@@ -203,6 +219,102 @@ func buildReportImageURL(reportMode string, outputPath string, exportFolderPath 
 		return buildServerImageURL(outputPath, serverFolder, version)
 	}
 	return fileURL(outputPath)
+}
+
+// ReportModeEmbedded marks a report written to disk with its preview images
+// inlined as data URIs (see [openscadgen].single_file_report).
+const ReportModeEmbedded = "embedded"
+
+// maxEmbeddedImageBytes caps how much a single preview may add to a report.
+// Real renders are tens of kilobytes; anything larger is left as a link so one
+// oversized image cannot produce an unusable page.
+const maxEmbeddedImageBytes = 12 << 20
+
+// maxEmbeddedImageCacheEntries bounds the render cache for long-lived server
+// processes that write many reports.
+const maxEmbeddedImageCacheEntries = 256
+
+type embeddedImage struct {
+	modTime time.Time
+	size    int64
+	uri     string
+}
+
+// embeddedImages keeps encoded images for the current render. A report
+// references each preview several times (card, thumbnail, images tab), and
+// base64-encoding a PNG per reference is wasted work.
+var embeddedImages = struct {
+	mu      sync.Mutex
+	entries map[string]embeddedImage
+}{entries: map[string]embeddedImage{}}
+
+// imageMIMEType resolves the media type for a preview image. Extensions are
+// mapped explicitly so the result does not depend on the host's MIME database.
+func imageMIMEType(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".webp":
+		return "image/webp"
+	case ".gif":
+		return "image/gif"
+	case ".svg":
+		return "image/svg+xml"
+	case ".bmp":
+		return "image/bmp"
+	case ".tif", ".tiff":
+		return "image/tiff"
+	}
+	if mimeType := mime.TypeByExtension(strings.ToLower(filepath.Ext(path))); mimeType != "" {
+		return mimeType
+	}
+	return "application/octet-stream"
+}
+
+// imageDataURI reads a preview image and returns it as a data URI. It reports
+// false when the file is missing, unreadable, or too large to inline.
+func imageDataURI(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() > maxEmbeddedImageBytes {
+		return "", false
+	}
+
+	embeddedImages.mu.Lock()
+	cached, ok := embeddedImages.entries[path]
+	embeddedImages.mu.Unlock()
+	if ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+		return cached.uri, true
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	uri := "data:" + imageMIMEType(path) + ";base64," + base64.StdEncoding.EncodeToString(data)
+
+	embeddedImages.mu.Lock()
+	if len(embeddedImages.entries) >= maxEmbeddedImageCacheEntries {
+		embeddedImages.entries = map[string]embeddedImage{}
+	}
+	embeddedImages.entries[path] = embeddedImage{modTime: info.ModTime(), size: info.Size(), uri: uri}
+	embeddedImages.mu.Unlock()
+
+	return uri, true
+}
+
+// reportImageFailureMessage names an image that failed to load. Embedded images
+// are left out of the message because repeating a data URI would double both
+// the page size and the browser's work.
+func reportImageFailureMessage(reportMode string, outputPath string, exportFolderPath string, serverFolder string, version string) string {
+	if reportMode == ReportModeEmbedded {
+		return "Image failed to load"
+	}
+	return "Image failed to load: " + buildReportImageURL(reportMode, outputPath, exportFolderPath, serverFolder, version)
 }
 
 func diagnosticImagePaths(results []models.GeometryTestResult) []string {
@@ -2782,6 +2894,9 @@ html, body {
 								<span x-show="showDebug">🐛</span>
 								<span x-show="showDebug" style="text-decoration: underline;">Debug</span>
 							</button>
+							if reportMeta.BrowserRendering {
+								<button class="button is-link" id="og-browser-open" type="button">Browser render</button>
+							}
 						</div>
 						<div class="global-header__tabs">
 							<ul class="navbar-nav mr-auto">
@@ -2807,7 +2922,7 @@ html, body {
 									</li>
 									if reportMeta.ShowAI {
 										<li class="nav-item">
-											<a class="nav-link" hx-get={ templ.SafeURL(fmt.Sprintf("/chat?config=%s&server_folder=%s", url.QueryEscape(reportMeta.ConfigFilePathEncoded), url.QueryEscape(reportMeta.ServerFolderEncoded))) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true">AI Chat</a>
+											<a class="nav-link" href={ templ.SafeURL(reportAISettingsURL()) }>AI &amp; MCP</a>
 										</li>
 									}
 								}
@@ -2900,12 +3015,21 @@ html, body {
 						</ul>
 					</nav>
 					<!-- Main Content -->
-					<div class="container">
+					<div class="container" id="report-content">
 						<div id="report-alerts">
 							if msg != nil {
 								@msg
 							}
 						</div>
+						if reportMeta.OpenSCADOutOfDate {
+							<article class="message is-warning mb-4">
+								<div class="message-header"><p>OpenSCAD is out of date</p></div>
+								<div class="message-body">
+									<p class="mb-2">OpenSCAD { reportMeta.OpenSCADVersion } is older than the supported minimum ({ reportMeta.OpenSCADMinimumVersion } or newer). Rendering may fail or produce different results.</p>
+									<a href="https://openscad.org/downloads.html" target="_blank" rel="noopener">Download current OpenSCAD</a>
+								</div>
+							</article>
+						}
 						if len(config.Design.Description) > 0 {
 							<pre style="white-space: pre-line">{ config.Design.Description }</pre>
 						}
@@ -3094,7 +3218,7 @@ html, body {
 																class="image-preview"
 																onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='block';"
 															/>
-															<div class="image-error" style="display: none;">Image failed to load: { buildReportImageURL(reportMode, imageResult.OutputPath, outputPath, reportMeta.ServerFolder, instanceImageVersion(imageResult.InstanceConfig)) }</div>
+															<div class="image-error" style="display: none;">{ reportImageFailureMessage(reportMode, imageResult.OutputPath, outputPath, reportMeta.ServerFolder, instanceImageVersion(imageResult.InstanceConfig)) }</div>
 														} else {
 															<span class="tag is-danger">Failed: { imageResult.Error }</span>
 														}
@@ -3187,6 +3311,9 @@ html, body {
 						if reportMeta.IsServerMode {
 							<p class="menu-label mt-4">Tools</p>
 							<ul class="menu-list">
+								if reportMeta.ShowAI {
+									<li><a title="AI &amp; MCP" href={ templ.SafeURL(reportAISettingsURL()) }><span class="icon"><i class="fas fa-robot"></i></span><span class="nav-label">AI &amp; MCP</span></a></li>
+								}
 								<li><a title="Tools" hx-get={ templ.SafeURL(fmt.Sprintf("/tools?config=%s&server_folder=%s", reportMeta.ConfigFilePathEncoded, reportMeta.ServerFolderEncoded)) } hx-target="#main-content" hx-push-url="true"><span class="icon"><i class="fas fa-wrench"></i></span><span class="nav-label">Tools</span></a></li>
 								<li><a title="Edit config" hx-get={ templ.SafeURL(fmt.Sprintf("/api/config?config_path=%s&server_folder=%s", reportMeta.ConfigFilePathEncoded, reportMeta.ServerFolderEncoded)) } hx-target="#main-content" hx-push-url="true"><span class="icon"><i class="fas fa-pen-to-square"></i></span><span class="nav-label">Edit config</span></a></li>
 							</ul>
@@ -3354,6 +3481,9 @@ html, body {
 					</div>
 				</nav>
 			}
+			if reportMeta.BrowserRendering {
+				@BrowserRenderPanel(reportMeta)
+			}
 		</body>
 	</html>
 }
@@ -3435,7 +3565,7 @@ templ AddImageResult(imageResult models.GenerateImageResult, outputPath string, 
 					class="image-preview"
 					onerror="this.onerror=null; this.style.display='none'; this.nextElementSibling.style.display='block';"
 				/>
-				<div class="image-error" style="display: none;">Image failed to load: { buildReportImageURL(reportMode, imageResult.OutputPath, outputPath, "", instanceImageVersion(imageResult.InstanceConfig)) }</div>
+				<div class="image-error" style="display: none;">{ reportImageFailureMessage(reportMode, imageResult.OutputPath, outputPath, "", instanceImageVersion(imageResult.InstanceConfig)) }</div>
 			} else {
 				<span class="tag is-danger">Failed</span>
 			}

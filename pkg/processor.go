@@ -115,7 +115,29 @@ func GetOutputPaths(config *models.Config) models.OutputPaths {
 	return output
 }
 
+// OPENSCAD_VERSION_WARN_IF_OLDER_THAN is the oldest OpenSCAD release year
+// OpenSCADGen targets. Older renderers are reported at startup and in the UI
+// because they can fail to resolve libraries or write export paths correctly.
 const OPENSCAD_VERSION_WARN_IF_OLDER_THAN = 2024
+
+// OpenSCADMinimumVersionLabel returns the minimum OpenSCAD release year as a
+// short string for display in the UI.
+func OpenSCADMinimumVersionLabel() string {
+	return strconv.Itoa(OPENSCAD_VERSION_WARN_IF_OLDER_THAN)
+}
+
+// OpenSCADVersionLabel removes the "OpenSCAD version" prefix that
+// `openscad --version` prints, so the value can be used inside a sentence.
+func OpenSCADVersionLabel(version string) string {
+	trimmed := strings.TrimSpace(version)
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"openscad version ", "openscad "} {
+		if strings.HasPrefix(lower, prefix) {
+			return strings.TrimSpace(trimmed[len(prefix):])
+		}
+	}
+	return trimmed
+}
 
 var config models.Config
 
@@ -216,7 +238,7 @@ git commit -m "New and improved version"
 git tag "v[NEW_VERSION_HERE]-alpha"
 git push && git push --tags
 */
-const VERSION = "v2.9.1"
+const VERSION = "v2.10.0"
 
 type Version struct {
 	OpenSCADGen string
@@ -860,7 +882,7 @@ func preflightBOSL2(config *models.Config, openscadPath string, probe func(strin
 	if err == nil {
 		err = fmt.Errorf("BOSL2/std.scad could not be resolved")
 	}
-	return fmt.Errorf("BOSL2 preflight failed for %s: %w\nRepair it in Tools > BOSL2 > Update, then run this config again", inputPath, err)
+	return fmt.Errorf("BOSL2 preflight failed for %s: %w\nCheck your OpenSCAD installation and repair BOSL2 in Tools > BOSL2 > Update, then run this config again", inputPath, err)
 }
 
 func firstBOSL2Input(config *models.Config) (string, bool) {
@@ -1675,7 +1697,7 @@ func imageOutputBasePath(config *models.Config, instance models.InstanceConfig, 
 		format := strings.ReplaceAll(camera.ExportNameFormat, "{instanceName}", "{name}")
 		// Apply filename sanitisation to the relative template only; applying it
 		// to the joined absolute path would strip the Windows drive colon.
-		relative := models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, filepath.ToSlash(format), config.Design.Version, instance.Params["designFileName"].(string), config.Quality, instance.Name, instance.PartIDLetter)
+		relative := models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, filepath.ToSlash(format), config.Design.Version, instance.Params["designFileName"].(string), config.Quality, instance.Name, instance.PartIDLetter, config.Design.ExportNameSlashReplacement)
 		return filepath.Join(imageRoot, filepath.FromSlash(relative))
 	}
 
@@ -1942,6 +1964,19 @@ This software is under active development - feedback welcome at https://github.c
 ` + colorReset)
 }
 
+// LogOpenSCADVersionWarning warns when the selected OpenSCAD is older than the
+// version OpenSCADGen targets. A missing OpenSCAD is left for the caller (and
+// the UI) to report, because server mode can still start without it.
+func LogOpenSCADVersionWarning() {
+	version, err := ProbeOpenSCAD()
+	if err != nil || !version.IsOutOfDate {
+		return
+	}
+	LogWarnf("OpenSCAD %s is older than the minimum supported release (%s or newer).",
+		OpenSCADVersionLabel(version.Version), OpenSCADMinimumVersionLabel())
+	LogWarnf("Rendering may fail or produce different results. Update OpenSCAD: https://openscad.org/downloads.html")
+}
+
 // LoadConfigFromFile reads the configuration file and populates the Config struct.
 // Return order is (config, warning, err). If err != nil, config is always nil.
 // warning is non-fatal (e.g. unrecognised export image camera) when err is nil.
@@ -2105,6 +2140,10 @@ func LoadConfig(configData string, flags models.CmdFlags, configPath string) (*m
 	conf.IncludePartIDLetter = flags.IncludePartIDLetter
 	conf.SetBuildInfoInFileAttributes = flags.SetBuildInfoInFileAttributes
 	conf.DangerouslySkipPermissions = flags.DangerouslySkipPermissions
+	conf.BrowserReport = flags.BrowserReport
+	// The flag or the config file can both ask for the experimental single-file
+	// report; either one is enough.
+	conf.SingleFileReport = conf.Design.SingleFileReport || flags.SingleFileReport
 
 	conf.StopOnError = flags.StopOnError
 	conf.ConfigFile = configPath
@@ -3404,9 +3443,11 @@ func GenerateInstances(config *models.Config, configuredInstanceConfig models.Co
 				instance.Params[k] = v
 			}
 
-			// Add non-ignored parameters that don't have multiple values
+			// Add non-ignored parameters that don't have multiple values.
+			// Direct array parameters are excluded from parameter combinations but
+			// still need to reach the renderer as one literal OpenSCAD array.
 			for k, v := range filteredParams {
-				if !paramHasMultipleValues(v) {
+				if !paramHasMultipleValues(v) || slices.Contains(configuredInstanceConfig.DirectArrayParams, k) {
 					instance.Params[k] = v
 				}
 			}
@@ -3446,7 +3487,7 @@ func GenerateInstances(config *models.Config, configuredInstanceConfig models.Co
 			if config.Debug {
 				log.Printf("[DEBUG] MakeFileNameReplacements input: exportNameFormat=%s, instanceParams=%v", exportNameFormat, instance.Params)
 			}
-			exportNameFormat = models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, exportNameFormat, config.Design.Version, instance.Params["designFileName"].(string), config.Quality, configuredInstanceConfig.Name, instance.PartIDLetter)
+			exportNameFormat = models.MakeFileNameReplacements(config.Design.GlobalParams, instance.Params, instance.IgnoredParams, exportNameFormat, config.Design.Version, instance.Params["designFileName"].(string), config.Quality, configuredInstanceConfig.Name, instance.PartIDLetter, config.Design.ExportNameSlashReplacement)
 			outputPathReplace := filepath.Join(configFileDir, "export", versionSafe, filepath.FromSlash(exportNameFormat))
 			if config.Debug {
 				log.Printf("[DEBUG] MakeFileNameReplacements output: %s", outputPathReplace)
@@ -3740,55 +3781,129 @@ type OpenSCADVersion struct {
 
 // ProbeBOSL2 reports whether the local OpenSCAD install can resolve BOSL2/std.scad.
 func ProbeBOSL2(openscadPath string) (bool, error) {
-	tempDir, err := os.MkdirTemp("", "openscadgen-bosl2-*")
-	if err != nil {
-		return false, fmt.Errorf("create temp dir for BOSL2 probe: %w", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	probePath := filepath.Join(tempDir, "probe.scad")
-	probeBody := "include <BOSL2/std.scad>;\ncuboid(1);\n"
-	if err := os.WriteFile(probePath, []byte(probeBody), 0o644); err != nil {
-		return false, fmt.Errorf("write BOSL2 probe file: %w", err)
-	}
-
-	outputPath := filepath.Join(tempDir, "probe.stl")
-	cmd := exec.Command(openscadPath, "-o", outputPath, probePath)
-	cmd.Env = managedOpenSCADEnvironment()
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return false, fmt.Errorf("BOSL2 not found in OpenSCAD libraries: %w\nOutput: %s", err, strings.TrimSpace(string(output)))
+	if err := probeOpenSCADInclude(openscadPath, "BOSL2/std.scad"); err != nil {
+		return false, err
 	}
 	return true, nil
 }
 
-// findOpenSCAD finds the OpenSCAD executable and returns its version info
-func findOpenSCAD() (OpenSCADVersion, error) {
-	// Try to run openscad --version directly
-	cmdVer := exec.Command("openscad", "--version")
-	outputVer, err := cmdVer.CombinedOutput()
-	if err != nil {
-		return OpenSCADVersion{}, openSCADNotFoundError(err)
+// openSCADProbeTempDir creates a scratch directory for a library probe. The
+// system temp directory is tried first, but it can be missing, full, or locked
+// down on Windows; the managed library and application directories are
+// writable fallbacks that keep probing working in those environments.
+func openSCADProbeTempDir(pattern string) (string, error) {
+	candidates := []string{""}
+	if libraryDir, err := managedOpenSCADLibraryDir(); err == nil {
+		candidates = append(candidates, libraryDir)
+	}
+	if executableDir, err := openSCADGenDir(); err == nil {
+		candidates = append(candidates, executableDir)
 	}
 
-	versionStr := strings.TrimSpace(string(outputVer))
-
-	// Get the path for future use
-	path, err := exec.LookPath("openscad")
-	if err != nil {
-		// If we can run it but can't find the path, just use "openscad"
-		path = "openscad"
+	failures := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate != "" {
+			if err := os.MkdirAll(candidate, 0o755); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", candidate, err))
+				continue
+			}
+		}
+		tempDir, err := os.MkdirTemp(candidate, pattern)
+		if err == nil {
+			return tempDir, nil
+		}
+		label := candidate
+		if label == "" {
+			label = os.TempDir()
+		}
+		failures = append(failures, fmt.Sprintf("%s: %v", label, err))
 	}
-
-	return OpenSCADVersion{
-		Version:     versionStr,
-		Path:        path,
-		IsOutOfDate: false,
-	}, nil
+	return "", fmt.Errorf(
+		"create temp dir for library probe (checked %s); free disk space or make sure TEMP points to a writable folder",
+		strings.Join(failures, "; "),
+	)
 }
 
-// ProbeOpenSCAD reports whether the openscad CLI is on PATH and returns
-// the trimmed combined output of `openscad --version` and the resolved path.
+// probeOpenSCADInclude renders a one-line design that includes the given
+// library path. It uses the same environment as OpenSCADGen's own renders, so
+// a successful probe means the library is reachable from the managed library
+// directory as well as OpenSCAD's standard search path.
+func probeOpenSCADInclude(openscadPath, includePath string) error {
+	tempDir, err := openSCADProbeTempDir("openscadgen-library-probe-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tempDir)
+
+	probePath := filepath.Join(tempDir, "probe.scad")
+	probeBody := fmt.Sprintf("include <%s>;\ncube(1);\n", includePath)
+	if err := os.WriteFile(probePath, []byte(probeBody), 0o644); err != nil {
+		return fmt.Errorf("write library probe file: %w", err)
+	}
+
+	outputPath := filepath.Join(tempDir, "probe.stl")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, openscadPath, "-o", outputPath, probePath)
+	cmd.Env = managedOpenSCADEnvironment()
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("OpenSCAD timed out while checking %s", includePath)
+		}
+		outputText := strings.TrimSpace(string(output))
+		if len(outputText) > 2000 {
+			outputText = outputText[:2000] + "…"
+		}
+		return fmt.Errorf("%s not found in OpenSCAD libraries: %w\nOutput: %s", includePath, err, outputText)
+	}
+	return nil
+}
+
+// findOpenSCAD finds the preferred OpenSCAD executable and returns its version
+// info. Nightly installs are preferred over stable ones; see
+// openSCADExecutableCandidates.
+func findOpenSCAD() (OpenSCADVersion, error) {
+	var lastErr error
+	for _, path := range openSCADExecutableCandidates() {
+		info, err := probeOpenSCADExecutable(path)
+		if err == nil {
+			return info, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = exec.ErrNotFound
+	}
+	return OpenSCADVersion{}, openSCADNotFoundError(lastErr)
+}
+
+var openSCADVersionYearPattern = regexp.MustCompile(`\b(20\d{2})\b`)
+
+// openSCADVersionYear extracts the release year from the output of
+// `openscad --version`, which is usually "OpenSCAD version 2024.01.02".
+func openSCADVersionYear(version string) (int, bool) {
+	match := openSCADVersionYearPattern.FindStringSubmatch(version)
+	if match == nil {
+		return 0, false
+	}
+	year, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0, false
+	}
+	return year, true
+}
+
+// openSCADVersionIsOutOfDate reports whether a parsed OpenSCAD version is older
+// than the minimum supported release. Unrecognised version strings are treated
+// as unknown rather than old, so a custom build is not flagged incorrectly.
+func openSCADVersionIsOutOfDate(version string) bool {
+	year, ok := openSCADVersionYear(version)
+	return ok && year < OPENSCAD_VERSION_WARN_IF_OLDER_THAN
+}
+
+// ProbeOpenSCAD reports whether a usable OpenSCAD CLI is installed and returns
+// the trimmed combined output of its --version command plus the resolved path.
 func ProbeOpenSCAD() (OpenSCADVersion, error) {
 	return findOpenSCAD()
 }
@@ -4591,13 +4706,14 @@ func generateSTL(ctx context.Context, instance *models.InstanceConfig, config *m
 	return result, nil
 }
 
+// FindOpenSCAD returns the path of the preferred OpenSCAD executable. It
+// exits with install guidance when no usable executable is found.
 func FindOpenSCAD() string {
-	// Use exec.LookPath which is cross-platform
-	path, err := exec.LookPath("openscad")
+	info, err := findOpenSCAD()
 	if err != nil {
-		log.Fatalf("%v", openSCADNotFoundError(err))
+		log.Fatalf("%v", err)
 	}
-	return path
+	return info.Path
 }
 
 func resolveOpenSCADCommand(config *models.Config) string {
@@ -4701,9 +4817,12 @@ func BuildReportMeta(params models.BuildReportMetaParams, results models.Results
 		Results:               results,
 		RepositoryStatus:      params.RepositoryStatus,
 	}
+	reportMeta.OpenSCADMinimumVersion = OpenSCADMinimumVersionLabel()
 	if params.Config != nil {
 		reportMeta.ConfigVersion = params.Config.Design.Version
 		reportMeta.HasConfiguredTests = hasConfiguredTests(params.Config, params.Instances)
+		reportMeta.OpenSCADVersion = OpenSCADVersionLabel(params.Config.OpenSCADVersion)
+		reportMeta.OpenSCADOutOfDate = openSCADVersionIsOutOfDate(params.Config.OpenSCADVersion)
 	}
 
 	return reportMeta
@@ -4749,6 +4868,16 @@ func GenerateOutputReport(config *models.Config, instances []models.InstanceConf
 
 	outputFile := filepath.Join(outputDir, "report.html")
 
+	// The experimental single-file report only changes how images are
+	// referenced, so it applies to the plain saved report. "pages" keeps
+	// relative paths because that output is a browsable folder.
+	if config.SingleFileReport && reportMode == "" {
+		reportMode = templates.ReportModeEmbedded
+		if config.Debug {
+			LogKeyValuePair("Report mode", reportMode)
+		}
+	}
+
 	if config.Debug {
 		LogKeyValuePair("REPORT OUTPUT", outputFile)
 
@@ -4773,6 +4902,15 @@ func GenerateOutputReport(config *models.Config, instances []models.InstanceConf
 	}, models.Results{
 		TimeTake: totalTimeTaken,
 	})
+	if config.BrowserReport {
+		bundleJSON, err := PrepareBrowserReport(config, instances, outputDir)
+		if err != nil {
+			return nil, outputFile, err
+		}
+		reportMeta.BrowserRendering = true
+		reportMeta.BrowserBundleJSON = bundleJSON
+		reportMeta.BrowserAssetsBase = "./" + browserOutputDir
+	}
 	htmlContent := templates.Report(reportMode, config, instances, outputFile, stlResults, imageResults, allParamNames, reportMeta, totalTimeTaken, nil)
 
 	var htmlFile *os.File

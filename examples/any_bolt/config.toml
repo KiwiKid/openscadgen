@@ -1,0 +1,49 @@
+[openscadgen]
+name = "any_bolt"
+description = ""
+
+version = "v0.1"
+
+export_name_format = "{designFileName}_{renderType}_{spec}"
+# Keep fractional specs such as 1/4 in one filename instead of a subfolder.
+# Use "/" to restore the old folder layout. OpenSCAD 2021 cannot write Unicode
+# slash lookalikes, so keep the replacement ASCII (for example "-" or "_").
+export_name_slash_replacement = "-"
+
+global_params = { renderType = "obj,vertSlice,horzSlice", spec = [ 
+"#1", 
+"#2", 
+"#3", 
+"#4", 
+"#5", 
+"#6", 
+"#8", 
+"#9", 
+"#10",
+"#12",
+"1/4",
+"5/16",
+"3/8",
+"7/16",
+"1/2",
+"9/16",
+"5/8",
+"3/4",
+"7/8",
+"1",    
+"1.125",
+"1.25",
+"1.375",
+"1.5",
+"1.75",
+"2" ]    }
+
+
+
+[[openscadgen.input_paths]]
+path = "./any_bolt.scad"
+
+
+[[openscadgen.images]]
+name = "nice-near"                                                                                                                                   
+param_filter = { renderType= "obj,vertSlice,horzSlice"}
