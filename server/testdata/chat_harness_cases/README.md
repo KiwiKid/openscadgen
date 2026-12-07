@@ -6,18 +6,18 @@ The chat harness has two modes:
 Use the included `just` recipes:
 
 ```bash
-just chat-live stick-hinge-config-help
-just chat-test-tools stick-hinge-config-help
+just chat-live small-tray-config-help
+just chat-test-tools small-tray-config-help
 ```
 
 Case file shape:
 
 ```json
 {
-  "name": "stick-hinge-config-help",
+  "name": "small-tray-config-help",
   "provider": "openai",
   "model": "gpt-4.1",
-  "context_path": "examples/stick_hinge/config.toml",
+  "context_path": "examples/small-tray/config.toml",
   "prompt": "Review this config and suggest two concrete improvements.",
   "expect": {
     "require_text": true,
